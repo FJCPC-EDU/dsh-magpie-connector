@@ -86,9 +86,8 @@ const html = renderToStaticMarkup(React.createElement(section.Component, {}))
 for (const expected of ['Magpie连接器', '远端网关', '保存并连接', '额度', '模型', 'Artifact', '技能', 'MCP']) {
   assert.ok(html.includes(expected), `rendered section is missing ${expected}`)
 }
-const uploadAt = html.indexOf('上传本机技能到远端')
-const tabsAt = html.indexOf('class="mgc-tabs"')
-assert.ok(uploadAt >= 0 && uploadAt < tabsAt, 'the skill-upload card must appear above the settings tabs')
+// The upload card lives inside the 技能 tab only — never above the tabs, never on another tab.
+assert.ok(!html.includes('上传本机技能到远端'), 'the skill-upload card must not sit above the settings tabs')
 
 // The wrap layer keeps the New-session button reachable, and without a connection it
 // adds no card of its own. The collapsed rail (wide:false) gets the button alone.
@@ -134,6 +133,20 @@ for (const tab of ['connect', 'quota', 'models', 'artifacts', 'skills', 'memory'
   const tabHtml = renderTab(tab)
   assert.ok(tabHtml.includes('Magpie连接器'), `the ${tab} tab rendered nothing`)
   assert.ok(!tabHtml.includes('这个页面出错了'), `the ${tab} tab threw while rendering`)
+  /* 上传技能卡只属于技能页；别的标签页不该出现它。 */
+  assert.equal(tabHtml.includes('上传本机技能到远端'), tab === 'skills', `the ${tab} tab shows the upload card in the wrong place`)
+}
+
+/* 供应商图标模块已删：额度页不再有手动取图标的入口。 */
+const quotaHtml = renderTab('quota')
+for (const gone of ['供应商图标', '取回图标', 'Web 页面地址']) {
+  assert.ok(!quotaHtml.includes(gone), `the quota tab still renders ${gone}`)
+}
+
+/* 连接页接手 Web 密钥和端口，页面地址只做推导展示。 */
+const connectHtml = renderTab('connect')
+for (const expected of ['网关管理端口', 'Web 密钥', 'Web 页面地址', '网关地址']) {
+  assert.ok(connectHtml.includes(expected), `the connect tab is missing ${expected}`)
 }
 
 const memoryHtml = renderTab('memory')
@@ -192,10 +205,11 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
   for (const expected of ['远端资源库', '本机技能', '全部下载']) {
     assert.ok(skillsHtml.includes(expected), `rendered skills tab is missing ${expected}`)
   }
-  /* 上传卡已上移为设置页顶部独占块，文本断言在 html 顶层做。 */
-  for (const expected of ['上传本机技能到远端', 'magpie Web UI 密钥']) {
-    assert.ok(html.includes(expected), `rendered settings page is missing ${expected}`)
+  /* 上传卡现在只在这张「技能」页里；Web 密钥不再问，改成提示去「连接」页填。 */
+  for (const expected of ['上传本机技能到远端', '推送到资源库用的是「连接」页保存的 Web 密钥']) {
+    assert.ok(skillsHtml.includes(expected), `rendered skills tab is missing ${expected}`)
   }
+  assert.ok(!html.includes('上传本机技能到远端'), 'the settings page top still shows the upload card')
   for (const banned of ['冲突策略']) {
     assert.ok(!skillsHtml.includes(banned), `the skills tab still shows "${banned}"`)
   }

@@ -284,6 +284,8 @@ window.__ModuleLoader__.load({
     function ConnectView({ state, reload, onNotice }) {
       const [baseUrl, setBaseUrl] = useState(state?.baseUrl || '')
       const [key, setKey] = useState('')
+      const [webPort, setWebPort] = useState(String(state?.webPort || 3430))
+      const [webKey, setWebKey] = useState('')
       const [providerName, setProviderName] = useState(state?.providerName || '')
       const [busy, setBusy] = useState(false)
       const [notice, say] = useNotice()
@@ -297,6 +299,10 @@ window.__ModuleLoader__.load({
         setProviderName(state?.providerName || '')
       }, [state?.providerName])
 
+      useEffect(() => {
+        setWebPort(String(state?.webPort || 3430))
+      }, [state?.webPort])
+
       const busyRef = useRef(false)
 
       const commit = async () => {
@@ -305,10 +311,17 @@ window.__ModuleLoader__.load({
         setBusy(true)
         try {
           /* 密钥留空表示沿用已存的那把，不覆盖。 */
-          await api('/connect', { baseUrl, key })
+          /* 网关密钥、Web 密钥都留空即沿用；端口保存前由服务端校验。 */
+          const answer = await api('/connect', { baseUrl, key, webPort: Number(webPort) || undefined, webKey })
           await api('/ui', { providerName })
           setKey('')
-          say('已保存并连接，模型侧 hub 已挂载。', 'ok')
+          setWebKey('')
+          const icons = answer?.icons
+          say(
+            '已保存并连接，模型侧 hub 已挂载。' +
+              (icons && icons.ok ? `图标已自动取回 ${icons.saved} 个。` : icons && icons.error ? `图标这次没取到（${icons.error}），先用首字母占位。` : ''),
+            'ok',
+          )
           onNotice(null)
           await reload()
         } catch (error) {
@@ -353,6 +366,16 @@ window.__ModuleLoader__.load({
 
       const health = state?.health
       const hub = state?.hub
+      /* 页面地址不再手填：协议和主机取网关地址，端口就是管理端口。 */
+      const pageBase = (() => {
+        try {
+          const raw = /^https?:\/\//i.test(baseUrl.trim()) ? baseUrl.trim() : `http://${baseUrl.trim()}`
+          const origin = new URL(raw)
+          return `${origin.protocol}//${origin.hostname}`
+        } catch {
+          return ''
+        }
+      })()
       const stats = health && health.ok !== false
         ? [
             Stat({ label: 'magpie 版本', value: health.version || '—' }),
@@ -372,6 +395,17 @@ window.__ModuleLoader__.load({
           { title: '远端网关' },
           h(Field, { label: '网关地址', hint: '例如 http://magpie.local:3425' }, h('input', { className: 'mgc-input', value: baseUrl, placeholder: 'http://主机:3425', onChange: (event) => setBaseUrl(event.target.value), onBlur: () => { if ((baseUrl || '') !== (state?.baseUrl || '') && baseUrl.trim()) commit() } })),
           h(Field, { label: '网关密钥', hint: state?.configured ? '已保存 ' + (state.keyPreview || '') + '，留空则沿用' : '只存在本机，不上传别处' }, h('input', { className: 'mgc-input', type: 'password', value: key, placeholder: 'sk-...', onChange: (event) => setKey(event.target.value), onBlur: () => { if (key.trim()) commit() } })),
+          h(
+            Field,
+            { label: '网关管理端口', hint: 'magpie Web 页面的端口，默认 3430；页面地址会自动拼成下面的样子' },
+            h('input', { className: 'mgc-input', type: 'number', min: 1, max: 65535, value: webPort, onChange: (event) => setWebPort(event.target.value) }),
+          ),
+          h(
+            Field,
+            { label: 'Web 密钥', hint: state?.hasWebKey ? '已保存 ' + (state.webKeyPreview || '') + '，留空则沿用' : '启动日志里 k= 后面那串，或 docker 的 MAGPIE_WEB_KEY；只用来取图标、推技能' },
+            h('input', { className: 'mgc-input', type: 'password', value: webKey, placeholder: state?.hasWebKey ? '••••••••' : 'k=...', onChange: (event) => setWebKey(event.target.value) }),
+          ),
+          h(Note, { text: pageBase ? `Web 页面地址：${pageBase}:${webPort || 3430}（自动拼的，不用填）` : '填好网关地址后，这里会自动拼出 Web 页面地址' }),
           h(Field, { label: '供应商名称', hint: '注入模型和侧边栏卡片都用这个名字，例如 我的网关' }, h('input', { className: 'mgc-input', value: providerName, placeholder: '我的网关', onChange: (event) => setProviderName(event.target.value), onBlur: () => { if ((providerName || '') !== (state?.providerName || '')) saveName() } })),
           h('div', { className: 'mgc-row' }, h(Btn, { variant: 'primary', disabled: busy, onClick: commit }, busy ? '连接中…' : '保存并连接'), h(Btn, { disabled: busy || !state?.configured, onClick: disconnect }, '清除密钥')),
           h(Notice, { notice }),
@@ -532,9 +566,6 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [mode, setMode] = useState(quotaMode === 'used' ? 'used' : 'remaining')
       const [refresh, setRefresh] = useState(() => ({ mode: 'interval', minutes: 30, time: '09:00', ...(quotaRefresh || {}) }))
-      const [web, setWeb] = useState({ url: '', key: '' })
-      const [pull, setPull] = useState(null)
-      const [pulling, setPulling] = useState(false)
       const load = useCallback(async (fresh) => {
         setBusy(true)
         try {
@@ -574,27 +605,6 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** 图标在 magpie 的 Web 页面那边：用它的密钥取一次，之后就在插件里了。 */
-      const pullIcons = async () => {
-        setPulling(true)
-        try {
-          const answer = await api('/icons/pull', { webUrl: web.url, webKey: web.key })
-          setPull(answer)
-          onNotice(
-            answer.saved.length ? `取回 ${answer.saved.length} 个图标` : '这次没有新图标',
-            answer.failed.length ? 'err' : 'ok',
-          )
-          await load(true)
-          /* 侧边栏那张卡和这里是同一份数据，取回图标后让它也重挂一次 img。 */
-          if (typeof window !== 'undefined') window.dispatchEvent(new Event(REFRESH))
-        } catch (err) {
-          setPull({ saved: [], failed: [err.message], total: 0 })
-          onNotice(err.message, 'err')
-        } finally {
-          setPulling(false)
-        }
-      }
-
       const label = mode === 'used' ? '已用' : '剩余'
       return h(
         'div',
@@ -627,39 +637,6 @@ window.__ModuleLoader__.load({
               ? h(ProviderRows, { providers: data.providers || [], mode, withWindows: true, stamp: data.fetchedAt || 0 })
               : h(Empty, { text: '读取中…' }),
           h(Note, { text: '当前按「' + label + '」显示；有总量的窗口显示积分/金额，纯百分比的窗口显示百分比。' }),
-        ),
-        h(
-          Card,
-          { title: '供应商图标' },
-          h(Note, {
-            text:
-              'OfficeAce、CodeArts 这些图标是你在 magpie 里自己传的，字节只存在 magpie 的 Web 页面那边 —— 网关的密钥（哪怕带管理权限）取不到，' +
-              '因为存图标的接口属于设置页。填一次 Web 页面的密钥，就能把它们取回插件里，之后跟着供应商一起显示。',
-          }),
-          h(
-            Field,
-            { label: 'Web 页面地址', hint: '留空就用网关同一台机器的 3430 端口' },
-            h('input', {
-              className: 'mgc-input',
-              placeholder: 'http://magpie.local:3430',
-              value: web.url,
-              onChange: (event) => setWeb({ ...web, url: event.target.value }),
-            }),
-          ),
-          h(
-            Field,
-            { label: 'Web 密钥', hint: '启动日志里 k= 后面那串，或 compose 里的 MAGPIE_WEB_KEY' },
-            h('input', {
-              className: 'mgc-input',
-              type: 'password',
-              placeholder: '••••••••',
-              value: web.key,
-              onChange: (event) => setWeb({ ...web, key: event.target.value }),
-            }),
-          ),
-          h(Btn, { variant: 'primary', disabled: pulling || !web.key.trim(), onClick: pullIcons }, pulling ? '正在取…' : '取回图标'),
-          pull ? h(Note, { text: pull.saved.length ? `已取回 ${pull.saved.length} 个：${pull.saved.join('、')}` : '这次没有取回新图标' }) : null,
-          pull && pull.failed.length ? h(Note, { tone: 'err', text: pull.failed.join('；') }) : null,
         ),
         h(
           Card,
@@ -1071,7 +1048,7 @@ window.__ModuleLoader__.load({
     /* ------------------------------------------------------ skill upload */
     function SkillUploadCard() {
       const [locals, setLocals] = useState([])
-      const [up, setUp] = useState({ dir: '', name: '', webKey: '', agents: 'dsh', overwrite: false })
+      const [up, setUp] = useState({ dir: '', name: '', agents: 'dsh', overwrite: false })
       const [busy, setBusy] = useState(false)
       const [feedback, setFeedback] = useState(null)
 
@@ -1084,7 +1061,6 @@ window.__ModuleLoader__.load({
 
       const upload = async () => {
         if (!up.dir.trim()) return setFeedback({ text: '先选一个本地技能文件夹', tone: 'err' })
-        if (!up.webKey.trim()) return setFeedback({ text: '先填 magpie Web UI 密钥', tone: 'err' })
         setBusy(true)
         setFeedback(null)
         try {
@@ -1092,7 +1068,6 @@ window.__ModuleLoader__.load({
             action: 'push',
             dir: up.dir.trim(),
             name: up.name.trim(),
-            webKey: up.webKey.trim(),
             agents: up.agents.split(',').map((item) => item.trim()).filter(Boolean),
             overwrite: up.overwrite,
           })
@@ -1136,11 +1111,7 @@ window.__ModuleLoader__.load({
             )
           : h(Note, { text: '未扫描到本机技能；请在下方填写技能文件夹的绝对路径。' }),
         h(Field, { label: '技能文件夹路径', hint: '手动指定时使用绝对路径' }, h('input', { className: 'mgc-input', value: up.dir, placeholder: 'C:/path/to/skill', onChange: (event) => setUp({ ...up, dir: event.target.value }) })),
-        h(
-          Field,
-          { label: 'magpie Web UI 密钥', hint: '/config 页登录用的 k= 后面那串，或 docker 的 MAGPIE_WEB_KEY；只在本机请求里用' },
-          h('input', { className: 'mgc-input', type: 'pass' + 'word', value: up.webKey, placeholder: 'k=...', onChange: (event) => setUp({ ...up, webKey: event.target.value }) }),
-        ),
+        h(Note, { text: '推送到资源库用的是「连接」页保存的 Web 密钥；没填就先去那边填一次。' }),
         h(Field, { label: '勾给哪些 Agent', hint: '逗号分隔，如 dsh,claude；留空则只进资源库' }, h('input', { className: 'mgc-input', value: up.agents, onChange: (event) => setUp({ ...up, agents: event.target.value }) })),
         h('label', { className: 'mgc-field' }, h('span', null, '覆盖同名远端技能'), h('input', { type: 'checkbox', checked: up.overwrite, onChange: (event) => setUp({ ...up, overwrite: event.target.checked }) })),
         h('div', { className: 'mgc-row' }, h(Btn, { variant: 'primary', disabled: busy || !up.dir.trim(), onClick: upload }, busy ? '上传中…' : '上传到资源库')),
@@ -1292,6 +1263,7 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'mgc-wrap' },
+        h(SkillUploadCard),
         remoteCard,
         localCard,
         detail ? h(Card, { title: detail.name + ' / SKILL.md', actions: h(Btn, { size: 'sm', onClick: () => setDetail(null) }, '收起') }, h(Pre, { text: detail.text })) : null,
@@ -1635,7 +1607,6 @@ window.__ModuleLoader__.load({
             h('div', { className: 'mgc-logo' }, 'M'),
             h('div', null, h('div', { className: 'mgc-title' }, 'Magpie连接器'), h('div', { className: 'mgc-sub' }, '远端 Docker 网关 · 额度 / 模型 / Artifact / 技能 / 记忆 / MCP')),
           ),
-          h(SkillUploadCard),
           h('div', { className: 'mgc-tabs', role: 'tablist' }, TABS.map((item) => h('button', { key: item.id, type: 'button', role: 'tab', className: 'mgc-tab', 'aria-selected': tab === item.id ? 'true' : 'false', onClick: () => setTab(item.id) }, item.label))),
           h(Notice, { notice }),
           h(ViewBoundary, { key: tab }, body),
@@ -1841,13 +1812,19 @@ window.__ModuleLoader__.load({
             { className: 'mgc-quota-bar' },
             h('span', { className: 'mgc-quota-bar-fill ' + (tone === 'err' ? 'is-err' : tone === 'warn' ? 'is-warn' : ''), style: { width: width + '%' } }),
           )
-        /* 名称行：图标 + 名称，最右边永远是「已用 / 总 单位」。 */
+        /* 一个供应商只写一处额度：能算绝对量的写在名称这一行，横条上不再重复百分比；
+         * 只有百分比的窗口（5 小时 / 7 天这种）在各自那一行写百分比；
+         * 钱包型只有余额，就写在那一条上，名称行留空。 */
+        const split = (provider.windows || []).filter(
+          (window) => window.limit == null && typeof window.remainingAmount !== 'number' && !window.aside && typeof window.remaining === 'number',
+        ).length >= 2
+        const headAmount = split || provider.balanceOnly ? '' : amount
         const head = h(
           'div',
           { className: 'mgc-quota-line' },
           h(ProviderIcon, { key: (icon || provider.id) + ':' + iconEpoch, icon, name: provider.name || provider.id, stamp: iconEpoch }),
           h('span', { className: 'mgc-quota-n' }, provider.name || provider.id),
-          amount ? h('span', { className: 'mgc-quota-a' }, amount) : null,
+          headAmount ? h('span', { className: 'mgc-quota-a' }, headAmount) : null,
         )
         const line = (label, width, tone, text, key) =>
           h(
@@ -1858,14 +1835,13 @@ window.__ModuleLoader__.load({
               { className: 'mgc-quota-barline' },
               label ? h('span', { className: 'mgc-quota-wn' }, label) : null,
               bar(width, tone),
-              h('span', { className: 'mgc-quota-p ' + tone }, text),
+              text ? h('span', { className: 'mgc-quota-p ' + tone }, text) : null,
             ),
           )
         /* 只有百分比、没有绝对量的限额（ChatGPT 的 5h / 7d）没法相加：按窗口分开列，样式不动。 */
         const percentOnly = (provider.windows || []).filter(
           (window) => window.limit == null && typeof window.remainingAmount !== 'number' && !window.aside && typeof window.remaining === 'number',
         )
-        const split = percentOnly.length >= 2
         const lines = split
           ? percentOnly.map((window) => {
               const windowValue = mode === 'used' ? window.used ?? 100 - window.remaining : window.remaining
@@ -1886,7 +1862,7 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'mgc-quota-p' }, amountOf(provider, mode) || '—'),
                     ),
                   )
-                : line(null, pct === null ? 0 : pct, valueTone, pct === null ? '—' : pct + '%', 'total'),
+                : line(null, pct === null ? 0 : pct, valueTone, '', 'total'),
             ]
         return h(
           'div',

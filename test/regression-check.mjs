@@ -22,6 +22,7 @@ const editor = {
 }
 let cleanup
 let migratedKey = ''
+const secrets = new Map()
 async function call(path, body, method = 'POST', raw) {
   let answer
   const req = { method, url: path, async *[Symbol.asyncIterator]() { yield Buffer.from(raw ?? JSON.stringify(body ?? {})) } }
@@ -33,7 +34,7 @@ try {
     get: () => editor, configEditor: editor,
     webServer: { register(route) { routes.push(route); return () => {} } },
     mcpManager: { register: () => () => {}, list: () => [] },
-    credentials: { resolve: async () => undefined, set: async (_name, value) => { migratedKey = value } }, commands: { register: () => () => {} },
+    credentials: { resolve: async () => undefined, set: async (name, value) => { secrets.set(name, value); if (name === 'MAGPIE_API_KEY') migratedKey = value } }, commands: { register: () => () => {} },
     systemPrompt: { context: () => () => {} }, skills: { registerProvider: () => () => {} },
     effect(fn) { cleanup = fn() },
   })
@@ -104,6 +105,44 @@ try {
     globalThis.fetch = async () => new Response('', { headers: { 'mcp-session-id': 'test' } })
     const answer = await call('/hub', { action: 'tools' })
     assert.equal(answer.ok, false)
+  })
+  await check('web port falls back to 3430 and the page URL is derived', () => {
+    assert.equal(i.readWebPort(undefined), 3430)
+    assert.equal(i.readWebPort('0'), 3430)
+    assert.equal(i.readWebPort(70000), 3430)
+    assert.equal(i.readWebPort('3999'), 3999)
+    assert.equal(i.pageUrlFor('http://magpie.local:3425', 3430), 'http://magpie.local:3430')
+    assert.equal(i.pageUrlFor('https://box.example/v1', '8080'), 'https://box.example:8080')
+  })
+  await check('connect stores the web key separately and degrades silently when icons fail', async () => {
+    globalThis.fetch = async (url) => {
+      if (String(url).includes(':3999')) throw new Error('icon endpoint unreachable')
+      return Response.json({ data: [], version: '1.2.3', models: [], servers: [] })
+    }
+    const answer = await call('/connect', { baseUrl: 'http://fixture.test:3425', key: 'gateway', webPort: 3999, webKey: 'websecret' })
+    assert.equal(answer.ok, true)
+    assert.equal(answer.webPort, 3999)
+    assert.equal(answer.webPage, 'http://fixture.test:3999')
+    assert.equal(answer.icons.ok, false)
+    const state = JSON.parse(readFileSync(join(home, 'magpie-connector/state.json'), 'utf8'))
+    assert.equal(state.webPort, 3999)
+    assert.equal(Object.hasOwn(state, 'webKey'), false)
+    assert.equal(secrets.get('MAGPIE_WEB_KEY'), 'websecret')
+    assert.equal(secrets.get('MAGPIE_API_KEY'), 'gateway')
+  })
+  await check('invalid web port is rejected before anything is saved', async () => {
+    const answer = await call('/connect', { baseUrl: 'http://fixture.test:3425', key: 'gateway', webPort: 70000 })
+    assert.equal(answer.ok, false)
+    assert.match(answer.error, /管理端口/)
+  })
+  await check('icon pull and skill push reuse the stored web key', async () => {
+    globalThis.fetch = async () => { throw new Error('network down') }
+    const pull = await call('/icons/pull', {})
+    assert.equal(pull.ok, false)
+    assert.doesNotMatch(pull.error, /先到「连接」页填/)
+    const push = await call('/skills', { action: 'push', dir: join(home, 'no-such-skill') })
+    assert.equal(push.ok, false)
+    assert.doesNotMatch(push.error, /Web UI 密钥/)
   })
 } finally {
   cleanup?.()

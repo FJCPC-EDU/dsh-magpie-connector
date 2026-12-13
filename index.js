@@ -40,6 +40,9 @@ const PLUGIN_VERSION = (() => {
   }
 })()
 let storedKey = ''
+/* magpie Web UI 的密钥与管理端口：只用来取供应商图标 / 推技能到资源库，和网关密钥分开存，
+ * 但同样进宿主的凭据库，不落 state.json。 */
+let storedWebKey = ''
 const STATE_FILE = join(DSH_HOME, 'magpie-connector', 'state.json')
 const SKILLS_DIR = join(DSH_HOME, 'skills')
 /* magpie keeps one adapter per agent under internal/agent; `dsh` is DeepSeek Harness,
@@ -69,6 +72,12 @@ function readRefresh(raw) {
   return { mode, minutes, time }
 }
 
+/** The magpie Web UI port; 3430 is magpie's own default. */
+function readWebPort(raw) {
+  const value = Number(raw)
+  return Number.isInteger(value) && value >= 1 && value <= 65535 ? value : 3430
+}
+
 function readState() {
   try {
     const parsed = JSON.parse(readFileSync(STATE_FILE, 'utf8'))
@@ -76,6 +85,7 @@ function readState() {
       baseUrl: text(parsed.baseUrl),
       key: text(parsed.key), // read-only migration from older releases
       disconnected: parsed.disconnected === true,
+      webPort: readWebPort(parsed.webPort),
       showQuota: parsed.showQuota !== false,
       quotaMode: parsed.quotaMode === 'used' ? 'used' : 'remaining',
       providerName: text(parsed.providerName),
@@ -83,7 +93,7 @@ function readState() {
       memoryDigest: parsed.memoryDigest !== false,
     }
   } catch {
-    return { baseUrl: '', key: '', showQuota: true, quotaMode: 'remaining', providerName: '', quotaRefresh: readRefresh(null), memoryDigest: true }
+    return { baseUrl: '', key: '', disconnected: false, webPort: 3430, showQuota: true, quotaMode: 'remaining', providerName: '', quotaRefresh: readRefresh(null), memoryDigest: true }
   }
 }
 
@@ -108,15 +118,31 @@ function normalizeBase(raw) {
 
 function config() {
   const saved = readState()
+  const baseUrl = normalizeBase(saved.baseUrl)
   return {
-    baseUrl: normalizeBase(saved.baseUrl),
+    baseUrl,
     key: saved.disconnected ? '' : storedKey || saved.key || text(process.env.MAGPIE_API_KEY),
     keyFromEnv: !saved.disconnected && !storedKey && !saved.key && Boolean(text(process.env.MAGPIE_API_KEY)),
+    webPort: saved.webPort,
+    webKey: saved.disconnected ? '' : storedWebKey,
+    /* 页面地址不再让人手填：主机跟网关地址走，端口就是管理端口。 */
+    webPage: pageUrlFor(baseUrl, saved.webPort),
     showQuota: saved.showQuota,
     quotaMode: saved.quotaMode,
     providerName: saved.providerName,
     quotaRefresh: saved.quotaRefresh,
     memoryDigest: saved.memoryDigest,
+  }
+}
+
+/** `http://<gateway host>:<port>` — the magpie Web UI sits on the gateway's host. */
+function pageUrlFor(baseUrl, port) {
+  if (!baseUrl) return ''
+  try {
+    const origin = new URL(baseUrl)
+    return `${origin.protocol}//${origin.hostname}:${readWebPort(port)}`
+  } catch {
+    return ''
   }
 }
 
@@ -283,7 +309,7 @@ async function webSession(cfg, webKey, webUrl) {
   } catch {
     throw new Error(`网关地址不是合法 URL：${cfg.baseUrl || '（空）'}；到「设置 → Magpie连接器 → 连接」改成 http://主机:端口`)
   }
-  const page = text(webUrl) ? normalizeBase(webUrl) : `http://${origin.hostname}:3430`
+  const page = text(webUrl) ? normalizeBase(webUrl) : (text(cfg.webPage) || `http://${origin.hostname}:${readWebPort(cfg.webPort)}`)
   let pageUrl
   try {
     pageUrl = new URL(page)
@@ -339,6 +365,24 @@ async function pullIcons(cfg, webKey, webUrl) {
   return { page, saved, failed, total: names.size }
 }
 
+/**
+ * 后台自动取一次图标：连上/保存后调用，失败就安静放弃（图标只是装饰，首字母占位照常显示）。
+ * 返回一句给面板看的结果，或 null 表示没条件（缺 Web 密钥）。
+ */
+let lastIconPull = 0
+async function autoPullIcons(cfg = config(), force = false) {
+  if (!cfg.baseUrl || !cfg.webKey) return null
+  /* 保存和「连接已变更」会前后脚各叫一次，5 秒内只跑一次。 */
+  if (!force && Date.now() - lastIconPull < 5000) return null
+  lastIconPull = Date.now()
+  try {
+    const result = await pullIcons(cfg, cfg.webKey, cfg.webPage)
+    return { ok: true, saved: result.saved.length, failed: result.failed.length, total: result.total, at: Date.now() }
+  } catch (error) {
+    return { ok: false, saved: 0, failed: 0, error: error instanceof Error ? error.message : String(error), at: Date.now() }
+  }
+}
+
 /** Minutes from now to the next HH:MM local time. */
 function msUntil(time) {
   const [hour, minute] = text(time).split(':').map(Number)
@@ -351,6 +395,8 @@ function msUntil(time) {
 
 /** Credential name shared with the llm provider and the MCP header template. */
 const CREDENTIAL = 'MAGPIE_API_KEY'
+/** magpie Web UI 的密钥单独一把，只在取图标 / 推技能时用。 */
+const WEB_CREDENTIAL = 'MAGPIE_WEB_KEY'
 let rpcId = 0
 
 async function rpc(cfg, message, sessionId, pathname = HUB_PATH) {
@@ -1409,6 +1455,10 @@ function routes(ctx) {
         hubAgent: HUB_AGENT,
         keyPreview: maskKey(cfg.key),
         keyFromEnv: cfg.keyFromEnv,
+        webPort: cfg.webPort,
+        webPage: cfg.webPage,
+        webKeyPreview: maskKey(cfg.webKey),
+        hasWebKey: Boolean(cfg.webKey),
         showQuota: cfg.showQuota,
         quotaMode: cfg.quotaMode,
         providerName: cfg.providerName,
@@ -1427,12 +1477,19 @@ function routes(ctx) {
 
     jsonRoute(`${BASE}/connect`, async ({ body }) => {
       if (body.key !== undefined && body.key !== null && typeof body.key !== 'string') throw new Error('网关密钥必须是文本')
+      if (body.webKey !== undefined && body.webKey !== null && typeof body.webKey !== 'string') throw new Error('Web 密钥必须是文本')
+      if (body.webPort !== undefined && body.webPort !== null && body.webPort !== '') {
+        const port = Number(body.webPort)
+        if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('管理端口要是 1–65535 的整数')
+      }
       const previous = readState()
+      const webPort = body.webPort === undefined || body.webPort === null || body.webPort === '' ? previous.webPort : readWebPort(body.webPort)
       const next = {
         ...previous,
         baseUrl: normalizeBase(body.baseUrl || previous.baseUrl),
         // 留空就沿用已存的密钥：输入框清空不等于删密钥。
         key: text(body.key) || storedKey || text(process.env.MAGPIE_API_KEY),
+        webPort,
         disconnected: false,
       }
       if (!next.baseUrl) throw new Error('请填写网关地址，例如 http://magpie.local:3425')
@@ -1440,10 +1497,18 @@ function routes(ctx) {
       const report = await health(probe)
       await ctx.credentials.set(CREDENTIAL, probe.key)
       storedKey = probe.key
+      /* Web 密钥同样留空即沿用；两把密钥各存各的凭据。 */
+      const webKey = text(body.webKey) || storedWebKey
+      if (webKey) {
+        await ctx.credentials.set(WEB_CREDENTIAL, webKey)
+        storedWebKey = webKey
+      }
       writeState(next)
       changed()
       const cfg = config()
-      return { ok: true, baseUrl: next.baseUrl, hubAgent: HUB_AGENT, keyPreview: maskKey(cfg.key), health: report }
+      /* 保存即自动取一次图标；取不到就安静降级，不拦连接。 */
+      const icons = await autoPullIcons(cfg, true)
+      return { ok: true, baseUrl: next.baseUrl, webPort: next.webPort, webPage: cfg.webPage, hubAgent: HUB_AGENT, keyPreview: maskKey(cfg.key), webKeyPreview: maskKey(storedWebKey), icons, health: report }
     }),
 
     jsonRoute(`${BASE}/disconnect`, async () => {
@@ -1591,9 +1656,10 @@ function routes(ctx) {
     jsonRoute(`${BASE}/icons/pull`, async ({ body }) => {
       const cfg = config()
       if (!cfg.baseUrl) throw new Error('还没配置 magpie 网关地址')
-      const webKey = text(body?.webKey)
-      if (!webKey) throw new Error('先填 magpie Web UI 的密钥：启动日志里 k= 后面那串，或 docker 的 MAGPIE_WEB_KEY')
-      return { ok: true, ...(await pullIcons(cfg, webKey, body?.webUrl)) }
+      /* 面板不再单独问：用「连接」页存下的 Web 密钥；沿用旧调用时仍接受 body.webKey。 */
+      const webKey = text(body?.webKey) || storedWebKey
+      if (!webKey) throw new Error('先到「连接」页填 magpie Web UI 密钥（启动日志里 k= 后面那串，或 docker 的 MAGPIE_WEB_KEY）')
+      return { ok: true, ...(await pullIcons(cfg, webKey, body?.webUrl || cfg.webPage)) }
     }),
 
     jsonRoute(`${BASE}/quota`, async ({ body }) => {
@@ -1810,11 +1876,11 @@ function routes(ctx) {
         return { ok: true, results }
       }
       if (action === 'push') {
-        const webKey = text(body.webKey)
-        if (!webKey) throw new Error('先填 magpie Web UI 的密钥（/config 页登录用的 k= 后面那串，或 docker 里的 MAGPIE_WEB_KEY）')
+        const webKey = text(body.webKey) || storedWebKey
+        if (!webKey) throw new Error('先到「连接」页填 magpie Web UI 密钥（/config 页登录用的 k= 后面那串，或 docker 里的 MAGPIE_WEB_KEY）')
         const dir = text(body.dir) || (text(body.name) ? join(SKILLS_DIR, text(body.name)) : '')
         if (!dir) throw new Error('缺少本地技能文件夹路径')
-        return pushSkillToLibrary(cfg, webKey, body.webUrl, dir, {
+        return pushSkillToLibrary(cfg, webKey, body.webUrl || cfg.webPage, dir, {
           name: text(body.name),
           description: text(body.description),
           agents: Array.isArray(body.agents) ? body.agents : [],
@@ -1957,6 +2023,7 @@ function registerCommands(ctx) {
 export async function apply(ctx) {
   const previous = readState()
   storedKey = text((await ctx.credentials.resolve(CREDENTIAL))?.value)
+  storedWebKey = text((await ctx.credentials.resolve(WEB_CREDENTIAL))?.value)
   if (previous.key) {
     await ctx.credentials.set(CREDENTIAL, previous.key)
     storedKey = previous.key
@@ -1984,6 +2051,8 @@ export async function apply(ctx) {
     rebind()
     armQuotaTimer()
     refreshMemoryDigest(true).catch(() => {})
+    /* 启动/换连接后自动取一次供应商图标；静默失败，首字母占位顶住。 */
+    autoPullIcons().catch(() => {})
   }
 
   /** Interval refresh or one fixed time a day; re-armed whenever the setting changes. */
@@ -2052,4 +2121,4 @@ export async function apply(ctx) {
 }
 
 /** Test hook for test/self-check.mjs: the ustar reader, the folder grouping, the quota sum. */
-export const internals = { tarFiles, readLibrary, aggregateQuota, parseAmount, safeArchivePath, installSkill, remoteSkillRows, remoteSkillBody, webSession, pushSkillToLibrary, walkFiles }
+export const internals = { tarFiles, readLibrary, aggregateQuota, parseAmount, safeArchivePath, installSkill, remoteSkillRows, remoteSkillBody, webSession, pushSkillToLibrary, walkFiles, readWebPort, pageUrlFor }

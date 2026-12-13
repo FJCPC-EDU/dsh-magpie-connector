@@ -12,11 +12,19 @@ assert.ok(gui && home, 'set MGC_GUI and DSH_HOME for the running disposable DSH 
 assert.ok(realpathSync(home).startsWith(realpathSync(tmpdir()) + sep), 'use an OS-temporary DSH_HOME')
 assert.equal(new URL(gui).hostname, '127.0.0.1', 'live check is loopback only')
 let checks = 0
+let sessionCookie = ''
+if (process.env.MGC_TOKEN) {
+  const handshake = await fetch(`${gui}/?token=${encodeURIComponent(process.env.MGC_TOKEN)}`, { redirect: 'manual' })
+  sessionCookie = (handshake.headers.get('set-cookie') || '').split(';')[0]
+  assert.ok(sessionCookie, 'the web token handshake did not set a session cookie')
+}
+const baseHeaders = { origin: gui, ...(sessionCookie ? { cookie: sessionCookie } : {}) }
 async function check(name, fn) { await fn(); checks++; console.log('PASS', name) }
 async function api(path, body, method, raw) {
   const response = await fetch(`${gui}/api/magpie-connector${path}`, {
     method: method || (body === undefined ? 'GET' : 'POST'),
-    ...(body !== undefined || raw !== undefined ? { headers: { 'content-type': 'application/json' }, body: raw ?? JSON.stringify(body) } : {}),
+    headers: { ...baseHeaders, ...(body !== undefined || raw !== undefined ? { 'content-type': 'application/json' } : {}) },
+    ...(body !== undefined || raw !== undefined ? { body: raw ?? JSON.stringify(body) } : {}),
   })
   assert.equal(response.status, 200)
   return response.json()
@@ -97,6 +105,22 @@ try {
     assert.equal((await api('/state')).configured, false)
     const result = await api('/connect', { baseUrl: origin })
     assert.equal(result.ok, true); assert.equal(result.health.ok, true)
+  })
+  await check('real connect stores web key + port and degrades icons silently', async () => {
+    const result = await api('/connect', { baseUrl: origin, webPort: 1, webKey: 'fixture-web-key' })
+    assert.equal(result.ok, true)
+    assert.equal(result.webPort, 1)
+    assert.equal(result.webPage, 'http://127.0.0.1:1')
+    assert.equal(result.icons.ok, false)
+    const state = await api('/state')
+    assert.equal(state.hasWebKey, true)
+    assert.equal(state.webPort, 1)
+    assert.ok(!JSON.stringify(state).includes('fixture-web-key'))
+  })
+  await check('real icon pull reuses the stored web key instead of demanding one', async () => {
+    const result = await api('/icons/pull', {})
+    assert.equal(result.ok, false)
+    assert.doesNotMatch(result.error, /先到「连接」页填/)
   })
   console.log(`live-check ok: ${checks} assertions on the mounted DSH plugin`)
 } finally {
