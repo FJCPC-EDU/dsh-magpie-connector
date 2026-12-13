@@ -21,7 +21,7 @@
  *
  * The browser half reads all of this from the same-origin routes below.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -772,6 +772,8 @@ function localSkills() {
   for (const entry of readdirSync(SKILLS_DIR, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name.includes('.bak-')) continue
     const dir = join(SKILLS_DIR, entry.name)
+    const manifest = join(dir, 'SKILL.md')
+    if (!lstatSync(manifest, { throwIfNoEntry: false })?.isFile()) continue
     let meta = {}
     try {
       meta = readFrontMatter(readFileSync(join(dir, 'SKILL.md'), 'utf8'))
@@ -832,9 +834,9 @@ let modelsCache = { at: 0, rows: [], error: '' }
 /* 资源库整包只下一遍：装第 2、3 个技能时命中缓存，不再重复拉几 MB。 */
 let libraryCache = { key: '', at: 0, files: null }
 
-async function libraryFiles(cfg) {
+async function libraryFiles(cfg, fresh = false) {
   const key = `${cfg.baseUrl}\u0000${cfg.key}`
-  if (libraryCache.files && libraryCache.key === key && Date.now() - libraryCache.at < 60_000) {
+  if (!fresh && libraryCache.files && libraryCache.key === key && Date.now() - libraryCache.at < 60_000) {
     return libraryCache.files
   }
   const res = await gateway(cfg, '/v1/magpie/skills.tar.gz')
@@ -872,6 +874,12 @@ function walkFiles(root, prefix = '') {
  * 的端点，或在 magpie 本机用 `magpie library skill update`。
  */
 async function pushSkillToLibrary(cfg, webKey, webUrl, dir, opts = {}) {
+  const skill = prepareLibrarySkill(dir, opts)
+  const session = await librarySession(cfg, webKey, webUrl)
+  return saveLibrarySkill(session, skill, opts.overwrite)
+}
+
+function prepareLibrarySkill(dir, opts) {
   const root = text(dir)
   if (!root) throw new Error('缺少本地技能文件夹路径')
   let raw
@@ -885,6 +893,11 @@ async function pushSkillToLibrary(cfg, webKey, webUrl, dir, opts = {}) {
   if (!SKILL_NAME.test(name)) throw new Error(`技能名不合法：${name}（字母数字开头，只含字母数字 . _ -）`)
   const description = (text(opts.description) || text(meta.description) || `本地技能 ${name}`).replace(/\s+/g, ' ').trim().slice(0, 1024)
   const agents = Array.isArray(opts.agents) ? opts.agents.map(text).filter(Boolean) : []
+  const skipped = walkFiles(root).filter((rel) => rel !== 'SKILL.md' && !rel.startsWith('.') && !/(^|\/)(node_modules|\.git)\//.test(rel))
+  return { name, description, agents, raw, skipped }
+}
+
+async function librarySession(cfg, webKey, webUrl) {
   const { page, cookie } = await webSession(cfg, webKey, webUrl)
   const headers = { 'content-type': 'application/json', cookie }
   const call = async (path, method, payload) => {
@@ -893,6 +906,7 @@ async function pushSkillToLibrary(cfg, webKey, webUrl, dir, opts = {}) {
       res = await fetch(`${page}${path}`, {
         method,
         headers,
+        redirect: 'error',
         ...(payload ? { body: JSON.stringify(payload) } : {}),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       })
@@ -915,17 +929,73 @@ async function pushSkillToLibrary(cfg, webKey, webUrl, dir, opts = {}) {
     }
     return answer
   }
-  const skipped = walkFiles(root).filter((rel) => rel !== 'SKILL.md' && !rel.startsWith('.') && !/(^|\/)(node_modules|\.git)\//.test(rel))
+  return { page, call }
+}
+
+async function saveLibrarySkill({ page, call }, { name, description, agents, raw, skipped }, overwrite) {
   const filePath = `/api/library/skill?name=${encodeURIComponent(name)}&file=SKILL.md`
   let current = await call(filePath, 'GET')
   if (current === null) {
     await call('/api/library/skills/create', 'POST', { name, description, agents })
     current = await call(filePath, 'GET')
-  } else if (opts.overwrite === false) throw new Error(`远端已有 ${name}，请确认覆盖或更换名称`)
+  } else if (overwrite === false) throw new Error(`远端已有 ${name}，请确认覆盖或更换名称`)
   if (typeof current?.text !== 'string') throw new Error('未取得远端 SKILL.md 正文，已停止保存')
   await call('/api/library/skills/save', 'POST', { name, file: 'SKILL.md', text: raw, was: current.text })
   libraryCache = { key: '', at: 0, files: null }
   return { ok: true, name, description, page, uploaded: ['SKILL.md'], skipped }
+}
+
+// 单项上传、移除和整库替换互斥，失败也让下一次读取绕过旧缓存。
+let libraryWriteBusy = false
+async function withLibraryWrite(operation) {
+  if (libraryWriteBusy) throw new Error('资源库正在写入，请等待完成')
+  libraryWriteBusy = true
+  try {
+    return await operation()
+  } finally {
+    libraryCache = { key: '', at: 0, files: null }
+    libraryWriteBusy = false
+  }
+}
+
+async function removeLibrarySkill({ call }, name) {
+  const answer = await call('/api/library/skills/remove', 'POST', { name })
+  if (!answer || typeof answer !== 'object' || Array.isArray(answer)) throw new Error('资源库未确认移除结果')
+  return { ok: true, name }
+}
+
+async function replaceLibraryWithLocalSkills(cfg, webKey, webUrl) {
+  if (!webKey) throw new Error('先到「连接」页填写 Web 密钥')
+  const local = localSkills().map((entry) => prepareLibrarySkill(entry.path, { name: entry.name }))
+  if (!local.length) throw new Error('本机没有包含 SKILL.md 的技能，未清理远端资源库')
+  const names = local.map((entry) => entry.name)
+  if (local.some((entry) => !entry.raw.trim())) throw new Error('本机有空白 SKILL.md，未清理远端资源库')
+  if (new Set(names).size !== names.length) throw new Error('本机存在重复技能名称，未清理远端资源库')
+  const files = await libraryFiles(cfg, true)
+  const session = await librarySession(cfg, webKey, webUrl)
+  const namesToRemove = readLibrary(files)
+  const removed = []
+  for (const name of namesToRemove) {
+    try {
+      await removeLibrarySkill(session, name)
+      removed.push(name)
+    } catch (error) {
+      throw new Error(`覆盖中止：已移除 ${removed.length}/${namesToRemove.length} 个技能，尚未开始上传；失败项「${name}」：${failureText(error)}`)
+    }
+  }
+  if (removed.length && readLibrary(await libraryFiles(cfg, true)).length) {
+    throw new Error(`覆盖中止：已提交 ${removed.length} 次移除，远端仍有技能，尚未上传。请刷新核对`)
+  }
+  const uploaded = []
+  for (const entry of local) {
+    try {
+      const result = await saveLibrarySkill(session, entry, false)
+      uploaded.push(result.name)
+    } catch (error) {
+      throw new Error(`覆盖未完成：已移除 ${removed.length} 个、已上传 ${uploaded.length}/${local.length} 个技能；失败项「${entry.name}」：${failureText(error)}`)
+    }
+  }
+  return { ok: true, removed, uploaded, skipped: local.reduce((count, item) => count + item.skipped.length, 0) }
 }
 
 /* --------------------------------------------------------------- routes */
@@ -1815,7 +1885,7 @@ function routes(ctx) {
       let lib = null
       const load = async () => {
         if (!lib) {
-          const files = await libraryFiles(cfg)
+          const files = await libraryFiles(cfg, action === 'list' && body.fresh === true)
           lib = { files, names: readLibrary(files) }
         }
         return lib
@@ -1858,6 +1928,14 @@ function routes(ctx) {
         rmSync(target, { recursive: true, force: true })
         return { ok: true, name: skill }
       }
+      if (action === 'remove-remote') {
+        const skill = text(body.name)
+        if (!SKILL_NAME.test(skill)) throw new Error('技能名不合法')
+        if (body.confirm !== true) throw new Error('移除远端技能需要显式确认')
+        const webKey = text(body.webKey) || storedWebKey
+        if (!webKey) throw new Error('先到「连接」页填写 Web 密钥')
+        return withLibraryWrite(async () => removeLibrarySkill(await librarySession(cfg, webKey, body.webUrl || cfg.webPage), skill))
+      }
       if (action === 'sync') {
         const { files, names } = await load()
         const results = []
@@ -1880,12 +1958,16 @@ function routes(ctx) {
         if (!webKey) throw new Error('先到「连接」页填 magpie Web UI 密钥（/config 页登录用的 k= 后面那串，或 docker 里的 MAGPIE_WEB_KEY）')
         const dir = text(body.dir) || (text(body.name) ? join(SKILLS_DIR, text(body.name)) : '')
         if (!dir) throw new Error('缺少本地技能文件夹路径')
-        return pushSkillToLibrary(cfg, webKey, body.webUrl || cfg.webPage, dir, {
+        return withLibraryWrite(() => pushSkillToLibrary(cfg, webKey, body.webUrl || cfg.webPage, dir, {
           name: text(body.name),
           description: text(body.description),
           agents: Array.isArray(body.agents) ? body.agents : [],
           overwrite: body.overwrite === true,
-        })
+        }))
+      }
+      if (action === 'replace-library') {
+        if (body.confirm !== true) throw new Error('覆盖资源库需要显式确认')
+        return withLibraryWrite(() => replaceLibraryWithLocalSkills(cfg, text(body.webKey) || storedWebKey, body.webUrl || cfg.webPage))
       }
       throw new Error(`未知的技能动作：${action}`)
     }),

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -105,6 +105,24 @@ try {
     globalThis.fetch = async () => new Response('', { headers: { 'mcp-session-id': 'test' } })
     const answer = await call('/hub', { action: 'tools' })
     assert.equal(answer.ok, false)
+  })
+  await check('remote skill removal requires confirmation and preserves local originals', async () => {
+    const local = join(home, 'skills', 'fixture-skill')
+    mkdirSync(local, { recursive: true })
+    writeFileSync(join(local, 'SKILL.md'), '# fixture')
+    let deletes = 0
+    globalThis.fetch = async (url) => {
+      if (new URL(url).pathname === '/') return new Response('', { status: 303, headers: { 'set-cookie': 'fixture=session' } })
+      deletes++
+      return Response.json({ ok: true })
+    }
+    const request = { action: 'remove-remote', name: 'fixture-skill', webKey: 'fixture' }
+    assert.equal((await call('/skills', request)).ok, false)
+    assert.equal(deletes, 0)
+    assert.equal(existsSync(join(local, 'SKILL.md')), true)
+    assert.equal((await call('/skills', { ...request, confirm: true })).ok, true)
+    assert.equal(deletes, 1)
+    assert.equal(readFileSync(join(local, 'SKILL.md'), 'utf8'), '# fixture')
   })
   await check('web port falls back to 3430 and the page URL is derived', () => {
     assert.equal(i.readWebPort(undefined), 3430)

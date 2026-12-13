@@ -70,15 +70,12 @@ window.__ModuleLoader__.load({
 .mgc-badge{display:inline-flex;align-items:center;height:20px;padding:0 6px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xs,4px);font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}
 .mgc-badge-ok{color:var(--dsw-alias-state-success-primary);border-color:currentColor}
 .mgc-badge-warn{color:var(--dsw-alias-state-warn-primary);border-color:currentColor}
+.mgc-btn-round{width:30px;height:30px;flex:none;padding:0;border-radius:50%;font-size:16px;line-height:1}
+.mgc-replace-label{display:inline-flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap;color:var(--dsw-alias-label-secondary)}
+.mgc-skill-acts{align-self:center}
 .mgc-pre{margin:0;padding:10px 12px;max-height:340px;overflow:auto;border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.08));font-family:var(--dsw-font-mono,ui-monospace,Menlo,Consolas,monospace);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}
 .mgc-empty{padding:16px 0;font-size:14px;line-height:22px;color:var(--dsw-alias-label-secondary)}
-.mgc-skill-options{display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto}
-.mgc-skill-option{display:flex;align-items:center;gap:8px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,8px);font-size:13px;line-height:20px;cursor:pointer}
-.mgc-skill-option:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}
-.mgc-skill-option input{flex:none;margin:0}
-.mgc-skill-option span{overflow-wrap:anywhere}
 .mgc-bar{height:6px;border-radius:3px;background:rgba(127,127,127,.18);overflow:hidden}
-.mgc-bal-gap{flex:1;height:6px}
 .mgc-bal-cap{min-height:18px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .mgc-bar>i{display:block;height:100%;border-radius:3px;background:currentColor}
 .mgc-tone-ok{color:var(--dsw-alias-state-success-primary)}
@@ -112,8 +109,8 @@ window.__ModuleLoader__.load({
 .mgc-quota-row{display:flex;flex-direction:column;gap:3px;min-width:0;font-size:12px;line-height:16px}
 .mgc-quota-line{display:flex;align-items:baseline;gap:6px;min-width:0}
 .mgc-quota-head{display:flex;align-items:center;gap:6px;min-width:0}
-.mgc-quota-n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-secondary)}
-.mgc-quota-a{font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.mgc-quota-n{flex:1 1 4ch;min-width:2ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-primary,var(--dsw-alias-label-secondary))}
+.mgc-quota-a{flex:none;font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .mgc-quota-win{display:flex;flex-direction:column;gap:2px;min-width:0}
 .mgc-quota-barline{display:flex;align-items:center;gap:6px;min-width:0}
 .mgc-quota-barline .mgc-quota-bar{flex:1;width:auto}
@@ -230,9 +227,9 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'mgc-card' }, head, children)
     }
 
-    function Btn({ children, onClick, variant, size, disabled, title, type }) {
-      const cls = 'mgc-btn' + (variant ? ' mgc-btn-' + variant : ' mgc-btn-ghost') + (size === 'sm' ? ' mgc-btn-sm' : '')
-      return h('button', { type: type || 'button', className: cls, onClick, disabled, title }, children)
+    function Btn({ children, onClick, variant, size, disabled, title, type, round, ariaLabel }) {
+      const cls = 'mgc-btn' + (variant ? ' mgc-btn-' + variant : ' mgc-btn-ghost') + (size === 'sm' ? ' mgc-btn-sm' : '') + (round ? ' mgc-btn-round' : '')
+      return h('button', { type: type || 'button', className: cls, onClick, disabled, title, 'aria-label': ariaLabel }, children)
     }
 
     function Badge({ text, tone }) {
@@ -538,7 +535,7 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { className: 'mgc-item-id' },
-                [amountOf(provider, mode), provider.accounts + ' 个账号合计', wallet ? '钱包型额度，没有百分比' : provider.limiting ? '主窗口：' + provider.limiting : '没有可用窗口', provider.resetsAt ? '重置 ' + fmtReset(provider.resetsAt) : '', provider.plans && provider.plans.length ? provider.plans.join(' / ') : '']
+                [wallet ? '' : amountOf(provider, mode), provider.accounts + ' 个账号合计', wallet ? '' : provider.limiting ? '主窗口：' + provider.limiting : '没有可用窗口', provider.resetsAt ? '重置 ' + fmtReset(provider.resetsAt) : '', provider.plans && provider.plans.length ? provider.plans.join(' / ') : '']
                   .filter(Boolean)
                   .join(' · '),
               ),
@@ -1045,80 +1042,6 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'mgc-wrap' }, listCard, detailCard, publishCard)
     }
 
-    /* ------------------------------------------------------ skill upload */
-    function SkillUploadCard() {
-      const [locals, setLocals] = useState([])
-      const [up, setUp] = useState({ dir: '', name: '', agents: 'dsh', overwrite: false })
-      const [busy, setBusy] = useState(false)
-      const [feedback, setFeedback] = useState(null)
-
-      useEffect(() => {
-        /* 只要本机技能清单，不碰资源库 tar.gz：局域网共享模式下后者可能 403。 */
-        api('/skills', { action: 'locals' })
-          .then((payload) => setLocals(payload.local || []))
-          .catch((err) => setFeedback({ text: err.message, tone: 'err' }))
-      }, [])
-
-      const upload = async () => {
-        if (!up.dir.trim()) return setFeedback({ text: '先选一个本地技能文件夹', tone: 'err' })
-        setBusy(true)
-        setFeedback(null)
-        try {
-          const answer = await api('/skills', {
-            action: 'push',
-            dir: up.dir.trim(),
-            name: up.name.trim(),
-            agents: up.agents.split(',').map((item) => item.trim()).filter(Boolean),
-            overwrite: up.overwrite,
-          })
-          setFeedback({
-            tone: 'ok',
-            text: `${answer.name}：已写入远端资源库（${answer.uploaded.join('、')}）` +
-              (answer.skipped.length ? `，另有 ${answer.skipped.length} 个文件未上传：${answer.skipped.join('、')}` : '') +
-              '。其它电脑经 magpie-skills 的 get_skill 即可读到。',
-          })
-        } catch (err) {
-          setFeedback({ text: err.message, tone: 'err' })
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      return h(
-        Card,
-        { title: '上传本机技能到远端' },
-        h(Note, { text: '选择一个本机技能文件夹并写入远端资源库；本版只传 SKILL.md。' }),
-        locals.length
-          ? h(
-              Field,
-              { label: '选择本机技能', hint: `扫描到 ${locals.length} 个技能` },
-              h(
-                'div',
-                { className: 'mgc-skill-options', role: 'radiogroup', 'aria-label': '选择本机技能' },
-                locals.map((entry) => h(
-                  'label',
-                  { className: 'mgc-skill-option', key: entry.dir },
-                  h('input', {
-                    type: 'radio',
-                    name: 'local-skill-choice',
-                    value: entry.path,
-                    checked: up.dir === entry.path,
-                    onChange: () => setUp({ ...up, dir: entry.path }),
-                  }),
-                  h('span', null, `${entry.dir}（${entry.files} 个文件）`),
-                )),
-              ),
-            )
-          : h(Note, { text: '未扫描到本机技能；请在下方填写技能文件夹的绝对路径。' }),
-        h(Field, { label: '技能文件夹路径', hint: '手动指定时使用绝对路径' }, h('input', { className: 'mgc-input', value: up.dir, placeholder: 'C:/path/to/skill', onChange: (event) => setUp({ ...up, dir: event.target.value }) })),
-        h(Note, { text: '推送到资源库用的是「连接」页保存的 Web 密钥；没填就先去那边填一次。' }),
-        h(Field, { label: '勾给哪些 Agent', hint: '逗号分隔，如 dsh,claude；留空则只进资源库' }, h('input', { className: 'mgc-input', value: up.agents, onChange: (event) => setUp({ ...up, agents: event.target.value }) })),
-        h('label', { className: 'mgc-field' }, h('span', null, '覆盖同名远端技能'), h('input', { type: 'checkbox', checked: up.overwrite, onChange: (event) => setUp({ ...up, overwrite: event.target.checked }) })),
-        h('div', { className: 'mgc-row' }, h(Btn, { variant: 'primary', disabled: busy || !up.dir.trim(), onClick: upload }, busy ? '上传中…' : '上传到资源库')),
-        feedback ? h('div', { className: feedback.tone === 'err' ? 'mgc-note mgc-note-err' : 'mgc-note mgc-note-ok', role: feedback.tone === 'err' ? 'alert' : 'status', 'aria-live': 'polite' }, feedback.text) : null,
-      )
-    }
-
     /* ------------------------------------------------------ skills tab */
     function SkillsView({ onNotice }) {
       const [data, setData] = useState(null)
@@ -1131,7 +1054,7 @@ window.__ModuleLoader__.load({
         try {
           /* 资源库 tar.gz 可能被网关拒（局域网共享模式 403）；本机清单另有接口，别让它一起死。 */
           const [library, localsOnly] = await Promise.all([
-            api('/skills', { action: 'list' }).catch((err) => ({ __error: err.message })),
+            api('/skills', { action: 'list', fresh: true }).catch((err) => ({ __error: err.message })),
             api('/skills', { action: 'locals' }).catch(() => ({ local: [] })),
           ])
           setData({
@@ -1158,6 +1081,7 @@ window.__ModuleLoader__.load({
           return payload
         } catch (err) {
           onNotice(err.message, 'err')
+          if (body.action === 'replace-library' || body.action === 'remove-remote') await load()
           return null
         } finally {
           setBusy(false)
@@ -1172,6 +1096,23 @@ window.__ModuleLoader__.load({
         act({ action: 'install', name }, (answer) =>
           `${name}：下载了 ${answer.written} 个文件${answer.backup ? `，旧的备份到 ${answer.backup}` : ''}。`,
         )
+
+      const upload = (entry) =>
+        act({ action: 'push', dir: entry.path, name: entry.name }, (answer) =>
+          `${answer.name}：已上传 SKILL.md${answer.skipped?.length ? `；${answer.skipped.length} 个附加文件未上传` : ''}。`,
+        )
+
+      const removeRemote = (name) => {
+        if (typeof window === 'undefined' || !window.confirm(`从远端资源库移除「${name}」及其附属文件？本机文件会保留。`)) return
+        return act({ action: 'remove-remote', name, confirm: true }, `已从资源库移除「${name}」，本机文件已保留。`)
+      }
+
+      const replaceLibrary = async () => {
+        if (typeof window === 'undefined' || !window.confirm(`将移除远端全部 ${remote.length} 个技能及附属文件，再上传本机 ${locals.length} 个技能的 SKILL.md。附属文件不会上传，中途失败可能留下部分结果。继续吗？`)) return
+        await act({ action: 'replace-library', confirm: true }, (result) =>
+          `资源库已重建：移除 ${result.removed.length} 个，上传 ${result.uploaded.length} 个，跳过 ${result.skipped} 个附属文件。`,
+        )
+      }
 
       const downloadAll = async () => {
         setBusy(true)
@@ -1235,14 +1176,26 @@ window.__ModuleLoader__.load({
 
       const localCard = h(
         Card,
-        { title: '本机技能', actions: h(Btn, { size: 'sm', disabled: busy, onClick: load }, busy ? '读取中…' : '刷新') },
-        h(Note, { text: `本地共 ${locals.length} 个技能。带「资源库」标记的是从远端下载来的。` }),
+        {
+          title: '本机技能',
+          actions: h(
+            'div',
+            { className: 'mgc-row' },
+            h(Btn, { size: 'sm', disabled: busy, onClick: load }, busy ? '读取中…' : '刷新'),
+            h('label', { className: 'mgc-replace-label' },
+              h(Btn, { round: true, variant: 'danger', disabled: busy || !!error || !locals.length, onClick: replaceLibrary, title: '先清空远端，再上传本机技能', ariaLabel: '覆盖资源库' }, '↻'),
+              '覆盖资源库',
+            ),
+          ),
+        },
+        h(Note, { text: `本机共 ${locals.length} 个技能。「已上传」表示远端有同名技能。移除只删远端副本。覆盖资源库会先清空远端，再上传本机技能的 SKILL.md。` }),
         locals.length
           ? h(
               'div',
               { className: 'mgc-list' },
-              locals.map((entry) =>
-                h(
+              locals.map((entry) => {
+                const uploaded = remote.find((item) => item.name === entry.name)
+                return h(
                   'div',
                   { className: 'mgc-item', key: 'l:' + entry.dir },
                   h(
@@ -1251,11 +1204,18 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'mgc-item-name' }, entry.name, entry.pulled ? h(Badge, { text: '资源库' }) : null),
                     h('div', { className: 'mgc-item-id' }, [`${entry.files} 个文件`, entry.dir !== entry.name ? entry.dir : '', entry.description].filter(Boolean).join(' · ')),
                   ),
-                  entry.pulled
-                    ? h('div', { className: 'mgc-item-acts' }, h(Btn, { size: 'sm', variant: 'danger', disabled: busy, onClick: () => act({ action: 'uninstall', name: entry.dir }, '已移除。') }, '移除'))
-                    : null,
-                ),
-              ),
+                  h(
+                    'div',
+                    { className: 'mgc-item-acts mgc-skill-acts' },
+                    uploaded
+                      ? h(Badge, { text: '已上传', tone: 'ok' })
+                      : h(Btn, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => upload(entry) }, busy ? '上传中…' : '上传到资源库'),
+                    uploaded
+                      ? h(Btn, { size: 'sm', variant: 'danger', disabled: busy, title: '从远端资源库移除，保留本机文件', onClick: () => removeRemote(uploaded.name) }, '移除')
+                      : null,
+                  ),
+                )
+              }),
             )
           : h(Empty, { text: '本机还没有技能。' }),
       )
@@ -1263,7 +1223,6 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'mgc-wrap' },
-        h(SkillUploadCard),
         remoteCard,
         localCard,
         detail ? h(Card, { title: detail.name + ' / SKILL.md', actions: h(Btn, { size: 'sm', onClick: () => setDetail(null) }, '收起') }, h(Pre, { text: detail.text })) : null,
@@ -1804,7 +1763,7 @@ window.__ModuleLoader__.load({
         const value = pick(provider)
         const pct = typeof value === 'number' ? Math.round(Math.max(0, Math.min(100, value))) : null
         const valueTone = pct === null ? '' : pct >= 50 ? 'ok' : pct >= 15 ? 'warn' : 'err'
-        const amount = shortAmount(provider, mode)
+        const amount = provider.balanceOnly ? amountOf(provider, mode) : shortAmount(provider, mode)
         const icon = ICON_NAME.test(provider.icon || '') ? provider.icon : ''
         const bar = (width, tone) =>
           h(
@@ -1812,13 +1771,13 @@ window.__ModuleLoader__.load({
             { className: 'mgc-quota-bar' },
             h('span', { className: 'mgc-quota-bar-fill ' + (tone === 'err' ? 'is-err' : tone === 'warn' ? 'is-warn' : ''), style: { width: width + '%' } }),
           )
-        /* 一个供应商只写一处额度：能算绝对量的写在名称这一行，横条上不再重复百分比；
+        /* 一个供应商只写一处额度：能算绝对量的写在图标和名称所在行，横条上不再重复百分比；
          * 只有百分比的窗口（5 小时 / 7 天这种）在各自那一行写百分比；
-         * 钱包型只有余额，就写在那一条上，名称行留空。 */
-        const split = (provider.windows || []).filter(
+         * 钱包型余额也与图标、名称同一行，不另起额度行。 */
+        const split = !provider.balanceOnly && (provider.windows || []).filter(
           (window) => window.limit == null && typeof window.remainingAmount !== 'number' && !window.aside && typeof window.remaining === 'number',
         ).length >= 2
-        const headAmount = split || provider.balanceOnly ? '' : amount
+        const headAmount = split ? '' : amount
         const head = h(
           'div',
           { className: 'mgc-quota-line' },
@@ -1850,18 +1809,9 @@ window.__ModuleLoader__.load({
               return line(shortWindow(window.name), windowPct, windowTone, windowPct + '%', window.name)
             })
           : [
-              /* 钱包型（日 200 这种）只有一笔余额、没有上限：不画横条，用等高占位块 + 余额数值。 */
+              /* 钱包余额已在名称旁显示，无需额外的横条或占位。 */
               provider.balanceOnly
-                ? h(
-                    'div',
-                    { className: 'mgc-quota-win' },
-                    h(
-                      'div',
-                      { className: 'mgc-quota-barline' },
-                      h('span', { className: 'mgc-bal-gap', 'aria-hidden': 'true' }),
-                      h('span', { className: 'mgc-quota-p' }, amountOf(provider, mode) || '—'),
-                    ),
-                  )
+                ? null
                 : line(null, pct === null ? 0 : pct, valueTone, '', 'total'),
             ]
         return h(

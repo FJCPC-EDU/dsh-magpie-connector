@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 
@@ -22,6 +23,7 @@ const baseHeaders = { origin: gui, ...(sessionCookie ? { cookie: sessionCookie }
 async function check(name, fn) { await fn(); checks++; console.log('PASS', name) }
 async function api(path, body, method, raw) {
   const response = await fetch(`${gui}/api/magpie-connector${path}`, {
+    signal: AbortSignal.timeout(60000),
     method: method || (body === undefined ? 'GET' : 'POST'),
     headers: { ...baseHeaders, ...(body !== undefined || raw !== undefined ? { 'content-type': 'application/json' } : {}) },
     ...(body !== undefined || raw !== undefined ? { body: raw ?? JSON.stringify(body) } : {}),
@@ -30,6 +32,33 @@ async function api(path, body, method, raw) {
   return response.json()
 }
 let remote = null
+const remoteSkills = new Map()
+const libraryOrder = []
+let failRemoval = false
+let failSave = false
+let removalGate = null
+function tarGz(entries) {
+  const blocks = []
+  for (const [path, content] of entries) {
+    const body = Buffer.from(content)
+    const header = Buffer.alloc(512)
+    header.write(path, 0, 100, 'utf8')
+    header.write('0000644\0', 100, 8, 'ascii')
+    header.write('0000000\0', 108, 8, 'ascii')
+    header.write('0000000\0', 116, 8, 'ascii')
+    header.write(body.length.toString(8).padStart(11, '0') + '\0', 124, 12, 'ascii')
+    header.write('00000000000\0', 136, 12, 'ascii')
+    header.fill(32, 148, 156)
+    header[156] = 48
+    header.write('ustar\0', 257, 6, 'ascii')
+    header.write('00', 263, 2, 'ascii')
+    const checksum = header.reduce((sum, byte) => sum + byte, 0)
+    header.write(checksum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii')
+    blocks.push(header, body, Buffer.alloc((512 - (body.length % 512)) % 512))
+  }
+  blocks.push(Buffer.alloc(1024))
+  return gzipSync(Buffer.concat(blocks))
+}
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://fixture')
   const send = (value, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
@@ -38,11 +67,20 @@ const server = createServer(async (req, res) => {
     if (req.headers.cookie !== FIXTURE_WEB_COOKIE) return send({ error: 'cookie missing' }, 401)
     let raw = ''; for await (const part of req) raw += part
     const body = raw ? JSON.parse(raw) : {}
-    if (url.pathname === '/api/library/skill') return remote === null ? send({ error: 'not found' }, 404) : send({ text: remote })
-    if (url.pathname.endsWith('/create')) { remote = '# created'; return send({ ok: true }) }
+    if (url.pathname === '/api/library/skill') {
+      const text = remoteSkills.get(url.searchParams.get('name'))
+      return text === undefined ? send({ error: 'not found' }, 404) : send({ text })
+    }
+    if (url.pathname.endsWith('/remove')) {
+      if (removalGate) { removalGate.enter(); await removalGate.wait }
+      if (failRemoval) return send({ error: 'fixture removal failed' }, 503)
+      libraryOrder.push(`remove:${body.name}`); remoteSkills.delete(body.name); return send({ ok: true })
+    }
+    if (url.pathname.endsWith('/create')) { remote = '# created'; remoteSkills.set(body.name, remote); libraryOrder.push(`create:${body.name}`); return send({ ok: true }) }
     if (url.pathname.endsWith('/save')) {
-      if (body.was !== remote) return send({ error: 'changed since opened' }, 409)
-      remote = body.text; return send({ ok: true })
+      if (failSave) return send({ error: 'fixture save failed' }, 503)
+      if (body.was !== remoteSkills.get(body.name)) return send({ error: 'changed since opened' }, 409)
+      remote = body.text; remoteSkills.set(body.name, body.text); libraryOrder.push(`save:${body.name}`); return send({ ok: true })
     }
   }
   if (req.headers.authorization !== `Bearer ${FIXTURE_API_KEY}`) return send({ error: 'bad key' }, 401)
@@ -59,6 +97,10 @@ const server = createServer(async (req, res) => {
     { provider: 'wallet', kind: 'balance', balance: '2.01 credits' },
   ] })
   if (url.pathname === '/v1/magpie/quotas/cards') return send({ data: [] })
+  if (url.pathname === '/v1/magpie/skills.tar.gz') {
+    const archive = tarGz([...remoteSkills].map(([name, text]) => [`${name}/SKILL.md`, text]))
+    res.writeHead(200, { 'content-type': 'application/gzip' }); return res.end(archive)
+  }
   return send({ error: 'not found' }, 404)
 })
 await new Promise((done) => server.listen(0, '127.0.0.1', done))
@@ -100,6 +142,94 @@ try {
   })
   await check('route defaults to preserve existing remote skill', async () => assert.equal((await api('/skills', upload)).ok, false))
   await check('explicit overwrite runs optimistic save', async () => assert.equal((await api('/skills', { ...upload, overwrite: true })).ok, true))
+  await check('bulk library replacement requires confirmation and removes before uploading local skills', async () => {
+    const localSkill = join(home, 'skills', 'live-replacement')
+    mkdirSync(localSkill, { recursive: true })
+    writeFileSync(join(localSkill, 'SKILL.md'), '---\nname: live-replacement\ndescription: fixture\n---\n# Replacement fixture\n')
+    const before = remoteSkills.size
+    const request = { action: 'replace-library', webKey: 'fixture-web-key', webUrl: origin }
+    assert.equal((await api('/skills', { ...request, confirm: false })).ok, false)
+    assert.equal(remoteSkills.size, before, 'missing confirmation mutated the remote fixture')
+    failRemoval = true
+    const failed = await api('/skills', { ...request, confirm: true })
+    failRemoval = false
+    assert.equal(failed.ok, false)
+    assert.match(failed.error, /尚未开始上传.*HTTP 503/)
+    assert.equal(remoteSkills.size, before)
+    assert.equal(libraryOrder.includes('create:live-replacement'), false)
+    const result = await api('/skills', { ...request, confirm: true })
+    assert.equal(result.ok, true)
+    assert.ok(result.removed.includes('live-check'))
+    assert.ok(result.uploaded.includes('live-replacement'))
+    assert.equal(remoteSkills.has('live-check'), false)
+    assert.equal(remoteSkills.has('live-replacement'), true)
+    const removeAt = libraryOrder.indexOf('remove:live-check')
+    const createAt = libraryOrder.indexOf('create:live-replacement')
+    assert.ok(removeAt >= 0 && createAt > removeAt, 'local injection started before remote removal')
+    rmSync(localSkill, { recursive: true, force: true })
+  })
+  await check('remote removal preserves local originals and permits uploading again', async () => {
+    const localSkill = join(home, 'skills', 'live-remove')
+    mkdirSync(localSkill, { recursive: true })
+    writeFileSync(join(localSkill, 'SKILL.md'), '# local fixture')
+    remoteSkills.set('live-remove', '# remote fixture')
+    const request = { action: 'remove-remote', name: 'live-remove', webKey: 'fixture-web-key', webUrl: origin }
+    assert.equal((await api('/skills', request)).ok, false)
+    assert.equal(remoteSkills.has('live-remove'), true)
+    assert.equal(existsSync(join(localSkill, 'SKILL.md')), true)
+    assert.equal((await api('/skills', { ...request, confirm: true })).ok, true)
+    assert.equal(remoteSkills.has('live-remove'), false)
+    assert.equal(readFileSync(join(localSkill, 'SKILL.md'), 'utf8'), '# local fixture')
+    assert.equal((await api('/skills', { ...upload, dir: localSkill, name: 'live-remove' })).ok, true)
+    assert.equal(remoteSkills.has('live-remove'), true)
+    rmSync(localSkill, { recursive: true, force: true })
+  })
+  await check('bulk replacement with an empty local library leaves remote unchanged', async () => {
+    const before = [...remoteSkills]
+    const result = await api('/skills', { action: 'replace-library', confirm: true, webKey: 'fixture-web-key', webUrl: origin })
+    assert.equal(result.ok, false)
+    assert.match(result.error, /本机没有/)
+    assert.deepEqual([...remoteSkills], before)
+  })
+  await check('bulk upload failure reports partial progress and releases the write lock', async () => {
+    const local = join(home, 'skills', 'live-failure')
+    mkdirSync(local, { recursive: true })
+    writeFileSync(join(local, 'SKILL.md'), '# replacement snapshot')
+    const request = { action: 'replace-library', confirm: true, webKey: 'fixture-web-key', webUrl: origin }
+    try {
+      failSave = true
+      const result = await api('/skills', request)
+      assert.equal(result.ok, false)
+      assert.match(result.error, /已上传 0\/1.*HTTP 503/)
+      failSave = false
+      const retry = await api('/skills', request)
+      assert.equal(retry.ok, true)
+      assert.equal(remoteSkills.get('live-failure'), '# replacement snapshot')
+    } finally {
+      failSave = false
+      rmSync(local, { recursive: true, force: true })
+    }
+  })
+  await check('concurrent remote write is blocked while a removal is pending', async () => {
+    let enter, release
+    const entered = new Promise((done) => { enter = done })
+    const wait = new Promise((done) => { release = done })
+    removalGate = { enter, wait }
+    const first = api('/skills', { action: 'remove-remote', confirm: true, name: 'live-failure', webKey: 'fixture-web-key', webUrl: origin })
+    try {
+      let timeout
+      try {
+        await Promise.race([entered, new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('removal fixture not reached')), 15000) })])
+      } finally { clearTimeout(timeout) }
+      const second = await api('/skills', upload)
+      assert.equal(second.ok, false)
+      assert.match(second.error, /资源库正在写入/)
+    } finally {
+      removalGate = null
+      release()
+      assert.equal((await first).ok, true)
+    }
+  })
   await check('disconnect disables service then stored credential reconnects without resubmission', async () => {
     assert.equal((await api('/disconnect', {})).ok, true)
     assert.equal((await api('/state')).configured, false)

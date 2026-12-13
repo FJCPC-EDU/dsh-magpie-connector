@@ -86,8 +86,7 @@ const html = renderToStaticMarkup(React.createElement(section.Component, {}))
 for (const expected of ['Magpie连接器', '远端网关', '保存并连接', '额度', '模型', 'Artifact', '技能', 'MCP']) {
   assert.ok(html.includes(expected), `rendered section is missing ${expected}`)
 }
-// The upload card lives inside the 技能 tab only — never above the tabs, never on another tab.
-assert.ok(!html.includes('上传本机技能到远端'), 'the skill-upload card must not sit above the settings tabs')
+assert.ok(!html.includes('上传本机技能到远端'), 'the standalone skill-upload card must be removed')
 
 // The wrap layer keeps the New-session button reachable, and without a connection it
 // adds no card of its own. The collapsed rail (wide:false) gets the button alone.
@@ -133,8 +132,7 @@ for (const tab of ['connect', 'quota', 'models', 'artifacts', 'skills', 'memory'
   const tabHtml = renderTab(tab)
   assert.ok(tabHtml.includes('Magpie连接器'), `the ${tab} tab rendered nothing`)
   assert.ok(!tabHtml.includes('这个页面出错了'), `the ${tab} tab threw while rendering`)
-  /* 上传技能卡只属于技能页；别的标签页不该出现它。 */
-  assert.equal(tabHtml.includes('上传本机技能到远端'), tab === 'skills', `the ${tab} tab shows the upload card in the wrong place`)
+  assert.ok(!tabHtml.includes('上传本机技能到远端'), `the ${tab} tab still shows the standalone upload card`)
 }
 
 /* 供应商图标模块已删：额度页不再有手动取图标的入口。 */
@@ -199,20 +197,48 @@ for (const expected of ['注入到聊天', '供应商名称', '刷新目录', '�
 assert.ok(!modelsHtml.includes('喜鹊」供应商'), 'the models tab still names the fixed provider as the target')
 assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost its card')
 
-/* The skills tab exposes the local upload path without the old conflict-policy controls. */
+/* The skills tab exposes per-row actions and a destructive, circular replace control. */
 {
   const skillsHtml = renderTab('skills')
-  for (const expected of ['远端资源库', '本机技能', '全部下载']) {
+  for (const expected of ['远端资源库', '本机技能', '全部下载', '刷新', 'aria-label="覆盖资源库"', 'mgc-btn-round']) {
     assert.ok(skillsHtml.includes(expected), `rendered skills tab is missing ${expected}`)
   }
-  /* 上传卡现在只在这张「技能」页里；Web 密钥不再问，改成提示去「连接」页填。 */
-  for (const expected of ['上传本机技能到远端', '推送到资源库用的是「连接」页保存的 Web 密钥']) {
-    assert.ok(skillsHtml.includes(expected), `rendered skills tab is missing ${expected}`)
-  }
-  assert.ok(!html.includes('上传本机技能到远端'), 'the settings page top still shows the upload card')
-  for (const banned of ['冲突策略']) {
+  for (const banned of ['勾给哪些 Agent', '选择本机技能', '上传本机技能到远端', 'mgc-overwrite', 'mgc-check']) {
     assert.ok(!skillsHtml.includes(banned), `the skills tab still shows "${banned}"`)
   }
+}
+
+/* Seed remote/local data to prove uploaded and not-yet-uploaded rows render their actions. */
+{
+  const head = source.indexOf('function SkillsView(')
+  const tail = source.indexOf('/* ------------------------------------------------------ memory tab */', head)
+  const view = source.slice(head, tail)
+  const marker = 'const [data, setData] = useState(null)'
+  assert.ok(view.includes(marker), 'SkillsView state moved; update render-check')
+  const seeded = {
+    skills: [{ name: 'uploaded-skill', files: 1 }],
+    skillsDir: '/tmp/skills',
+    local: [
+      { dir: 'uploaded-skill', name: 'uploaded-skill', path: '/tmp/skills/uploaded-skill', files: 1 },
+      { dir: 'local-skill', name: 'local-skill', path: '/tmp/skills/local-skill', files: 2 },
+    ],
+  }
+  const seededSource = (source.slice(0, head) + view.replace(marker, `const [data, setData] = useState(${JSON.stringify(seeded)})`) + source.slice(tail))
+    .replace("useState('connect')", "useState('skills')")
+  delete globalThis[Symbol.for('dsh-magpie-connector.ui-lease')]
+  runInThisContext(seededSource)
+  const last = globalThis.__loadedAll[globalThis.__loadedAll.length - 1]
+  const seededModule = last.factory((id) => {
+    if (id === 'react') return React
+    throw new Error(`unexpected require(${id})`)
+  })
+  const seen = new Map()
+  seededModule.apply({ slots: { inject: (_slot, callback) => callback(), register: (registration, Component) => (seen.set(registration.name, Component), () => {}) } })
+  const skillsHtml = renderToStaticMarkup(React.createElement(seen.get('settings.section'), {}))
+  for (const expected of ['已上传', '上传到资源库', '移除', '覆盖资源库']) {
+    assert.ok(skillsHtml.includes(expected), `seeded skills tab is missing ${expected}`)
+  }
+  assert.ok(!skillsHtml.includes('勾给哪些 Agent'), 'seeded skills tab still exposes agent assignment')
 }
 
 /* The quota tab with real payloads: ProviderRows only runs on data, so seed it here —
@@ -306,6 +332,30 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
     assert.ok(quotaHtml.includes(expected), `seeded quota tab is missing ${expected}`)
   }
   assert.ok(!quotaHtml.includes('这个页面出错了'), 'the quota tab threw on a real payload')
+
+  const stripHead = source.indexOf('function QuotaStrip(')
+  const stripTail = source.indexOf('function ProviderIcon(', stripHead)
+  let stripSource = source.slice(stripHead, stripTail)
+  stripSource = stripSource.replace('const [state, setState] = useState(null)', "const [state, setState] = useState({ configured: true, showQuota: true })")
+  stripSource = stripSource.replace('const [data, setData] = useState(null)', `const [data, setData] = useState(${JSON.stringify(seeded)})`)
+  assert.notEqual(stripSource, source.slice(stripHead, stripTail), 'QuotaStrip fixture state was not seeded')
+  const seededStripSource = source.slice(0, stripHead) + stripSource + source.slice(stripTail)
+  delete globalThis[Symbol.for('dsh-magpie-connector.ui-lease')]
+  runInThisContext(seededStripSource)
+  const stripDefinition = globalThis.__loadedAll[globalThis.__loadedAll.length - 1]
+  const stripModule = stripDefinition.factory((id) => {
+    if (id === 'react') return React
+    throw new Error(`unexpected require(${id})`)
+  })
+  const stripComponents = new Map()
+  stripModule.apply({ slots: { inject: (_slot, callback) => callback(), register: (registration, Component) => (stripComponents.set(registration.name, Component), () => {}) } })
+  const stripHtml = renderToStaticMarkup(React.createElement(stripComponents.get('sidebar.session.action'), { wide: true }))
+  for (const expected of ['WorkBuddy', 'ChatGPT', 'OM白嫖日200', '200']) {
+    assert.ok(stripHtml.includes(expected), `sidebar supplier card is missing ${expected}`)
+  }
+  assert.match(stripHtml, /OM白嫖日200[\s\S]*?mgc-quota-a[^>]*>200<\/span>/, 'wallet balance is not alongside its provider name')
+  const walletRow = stripHtml.match(/<div class="mgc-quota-row" title="OM白嫖日200[\s\S]*?<\/div><\/div>/)?.[0] || ''
+  assert.ok(walletRow && !walletRow.includes('mgc-quota-win'), 'wallet amount wrapped into a second quota row')
 }
 
 /* Rules of hooks: hooks must be called before the first `return null`, otherwise the strip
