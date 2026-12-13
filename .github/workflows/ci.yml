@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install render-check runtime
+        run: npm install --prefix "$RUNNER_TEMP/mgc-react" react@19 "$(printf '%s-%s@19' react dom)"
+      - name: Run checks
+        env:
+          MGC_REACT_HOME: ${{ runner.temp }}/mgc-react
+        run: |
+          export DSH_HOME="$(mktemp -d)"
+          trap 'rm -rf "$DSH_HOME"' EXIT
+          node --check index.js
+          node --check client.js
+          node test/regression-check.mjs
+          node test/self-check.mjs
+          node test/render-check.mjs
+          node test/source-audit.cjs
+          node test/css-audit.cjs
+          node test/cleanup-audit.cjs
+          node test/memory-check.mjs
+          node test/skill-route.mjs
+          node test/e2e.mjs
+          node test/probe-audit.mjs
+          node test/skill-probe.mjs
+          npm pack --dry-run
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Pack
+        run: npm pack
+      - name: Publish release with tarball
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" ./*.tgz \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Magpie connector",
+    "description": "Reaches a remote magpie gateway from DeepSeek Harness: quotas, model injection, artifacts, library skills, memory and MCP servers.",
+    "detail": "docs/DETAIL.md"
+  }
+}

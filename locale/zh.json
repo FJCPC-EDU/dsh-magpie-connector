@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Magpie连接器",
+    "description": "把 DeepSeek Harness 接到远端 magpie 网关：额度、模型注入、Artifact、资源库技能、记忆与 MCP。",
+    "detail": "docs/DETAIL.md"
+  }
+}

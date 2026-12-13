@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="magpie连接器">
+  <defs>
+    <linearGradient id="mgc-g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3b82f6"/>
+      <stop offset="1" stop-color="#1d4ed8"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#mgc-g)"/>
+  <path d="M17 42c0-2.2 1.8-4 4-4h3.3l7.6-12.2 2.7 1.6-2.4 3.9 3.1-.5 3.6 2.1-4.9 1.1-1.4 2.2H40c3.9 0 7 3.1 7 7v2.8H26.2C21.1 47.9 17 45.6 17 42Z" fill="#fff" opacity="0.95"/>
+  <path d="M40.5 14.5 47 20l-4.2 1.3L44 26l-5.6-3.2 2.1-8.3Z" fill="#fff" opacity="0.8"/>
+  <circle cx="34.4" cy="34.6" r="1.4" fill="#1d4ed8"/>
+</svg>

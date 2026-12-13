@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const home = mkdtempSync(fileURLToPath(new URL('.tmp-regression-', import.meta.url)))
+process.env.DSH_HOME = home
+mkdirSync(join(home, 'magpie-connector'))
+writeFileSync(join(home, 'magpie-connector/state.json'), JSON.stringify({ baseUrl: 'http://fixture.test', key: 'fixture', memoryDigest: false, quotaRefresh: { mode: 'off' } }))
+const { apply, internals: i } = await import('../index.js')
+const failures = []
+const check = async (name, fn) => {
+  try { await fn(); console.log('PASS', name) }
+  catch (error) { failures.push(name); console.error('FAIL', name, error.message) }
+}
+const originalFetch = globalThis.fetch
+const routes = []
+let providers = { magpie: { models: [{ id: 'fixed' }] }, audit: { models: [{ id: 'old' }, { id: 'gone' }] } }
+const editor = {
+  configuration: () => [{ entry: { patchId: 'llm-pi-ai' }, override: { providers } }],
+  async edit(entry, change) { const next = change({ providers }, {}); providers = next.providers || providers },
+}
+let cleanup
+let migratedKey = ''
+async function call(path, body, method = 'POST', raw) {
+  let answer
+  const req = { method, url: path, async *[Symbol.asyncIterator]() { yield Buffer.from(raw ?? JSON.stringify(body ?? {})) } }
+  await routes.find((route) => route.path.endsWith(path)).handler(req, { writeHead() {}, end(value) { answer = JSON.parse(value) } })
+  return answer
+}
+try {
+  await apply({
+    get: () => editor, configEditor: editor,
+    webServer: { register(route) { routes.push(route); return () => {} } },
+    mcpManager: { register: () => () => {}, list: () => [] },
+    credentials: { resolve: async () => undefined, set: async (_name, value) => { migratedKey = value } }, commands: { register: () => () => {} },
+    systemPrompt: { context: () => () => {} }, skills: { registerProvider: () => () => {} },
+    effect(fn) { cleanup = fn() },
+  })
+  await check('legacy plaintext credential migrates to secure storage', () => {
+    assert.equal(migratedKey, 'fixture')
+    assert.equal(Object.hasOwn(JSON.parse(readFileSync(join(home, 'magpie-connector/state.json'), 'utf8')), 'key'), false)
+  })
+  globalThis.fetch = async () => Response.json({ data: [{ id: 'new' }] })
+  await check('wallet cents and unit survive aggregation', () => {
+    const row = i.aggregateQuota([{ provider: 'w', kind: 'balance', balance: '12.34 credits' }, { provider: 'w', kind: 'balance', balance: '2.01 credits' }])[0]
+    assert.equal(row.remainingAmount, 14.35)
+    assert.equal(row.display, '14.35 credits')
+  })
+  await check('currency prefixes and ratio balances are parsed', () => {
+    assert.equal(i.parseAmount('$12.34'), 12.34)
+    assert.equal(i.parseAmount('12.34 / 20.00 credits'), 12.34)
+  })
+  await check('incompatible units are not added together', () => {
+    const row = i.aggregateQuota([
+      { provider: 'mixed', kind: 'balance', balance: '$10' },
+      { provider: 'mixed', kind: 'balance', balance: '20 credits' },
+    ])[0]
+    assert.equal(row.remainingAmount, null)
+    assert.match(row.display, /\$10.*20 credits/)
+  })
+  await check('Web UI rejects a different host before sending the key', async () => {
+    let called = false
+    globalThis.fetch = async () => { called = true; throw new Error('unexpected fetch') }
+    await assert.rejects(() => i.webSession({ baseUrl: 'https://magpie.example' }, 'secret', 'https://collector.example'), /同一主机/)
+    assert.equal(called, false)
+    globalThis.fetch = async () => Response.json({ data: [{ id: 'new' }] })
+  })
+  await check('missing window data stays unknown', () => {
+    const row = i.aggregateQuota([{ provider: 'p', windows: [{ name: 'Credits', remaining: null, balance: null, display: 'unavailable' }] }])[0]
+    assert.equal(row.remaining, null)
+    assert.equal(row.used, null)
+    assert.equal(row.remainingAmount, null)
+  })
+  await check('tar link entries are not regular files', () => {
+    const b = Buffer.alloc(1024)
+    b.write('alpha/SKILL.md'); b.write('00000000000', 124); b[156] = 50
+    assert.equal(i.tarFiles(b).has('alpha/SKILL.md'), false)
+  })
+  await check('fixed provider survives remove endpoint', async () => {
+    const answer = await call('/models/remove', { provider: 'magpie', ids: ['fixed'], dropProvider: true })
+    assert.equal(answer.ok, false)
+    assert.ok(providers.magpie)
+  })
+  await check('replace with stale ids preserves complete previous config', async () => {
+    const before = JSON.stringify(providers)
+    const answer = await call('/models/inject', { provider: 'audit', ids: ['new', 'vanished'], replace: true })
+    assert.equal(answer.ok, false)
+    assert.equal(JSON.stringify(providers), before)
+  })
+  await check('model list includes ids no longer advertised', async () => {
+    const answer = await call('/models', { provider: 'audit' })
+    assert.deepEqual(answer.target.ids, ['old', 'gone'])
+  })
+  await check('malformed JSON is not treated as a default action', async () => {
+    const answer = await call('/ui', {}, 'POST', '{broken')
+    assert.equal(answer.ok, false)
+  })
+  await check('GET does not disconnect', async () => {
+    const answer = await call('/disconnect', {}, 'GET')
+    assert.equal(answer.ok, false)
+  })
+  await check('upstream MCP empty reply is an error', async () => {
+    globalThis.fetch = async () => new Response('', { headers: { 'mcp-session-id': 'test' } })
+    const answer = await call('/hub', { action: 'tools' })
+    assert.equal(answer.ok, false)
+  })
+} finally {
+  cleanup?.()
+  globalThis.fetch = originalFetch
+  rmSync(home, { recursive: true, force: true })
+}
+assert.deepEqual(failures, [], 'regressions remain')
+console.log('regression-check ok')

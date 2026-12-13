@@ -1,0 +1,9 @@
+{
+  "screenshots": [
+    { "file": "assets/screenshot-1.png", "title": "连接页：网关地址、网关密钥、供应商名称" },
+    { "file": "assets/screenshot-2.png", "title": "连接后的状态：magpie 版本、网关版本、密钥范围、模型数、MCP 服务器数" },
+    { "file": "assets/screenshot-3.png", "title": "额度页：有上限的窗口画百分比横条，钱包型供应商直接显示余额" },
+    { "file": "assets/screenshot-4.png", "title": "模型页：网关目录与每个模型的上下文 / 推理元数据，带一键移除与一键更新" },
+    { "file": "assets/screenshot-5.png", "title": "技能页：远端资源库与本机技能，失败时显示真实状态码和响应体原文" }
+  ]
+}

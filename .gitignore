@@ -1,0 +1,8 @@
+node_modules/
+*.tgz
+_weekly-report.html
+_weekstats.json
+.tmp-*/
+*.log
+.DS_Store
+Thumbs.db

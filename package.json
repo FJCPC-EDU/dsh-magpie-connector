@@ -1,0 +1,44 @@
+{
+  "name": "dsh-magpie-connector",
+  "version": "0.9.5",
+  "private": false,
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FJCPC-EDU/dsh-magpie-connector.git"
+  },
+  "homepage": "https://github.com/FJCPC-EDU/dsh-magpie-connector",
+  "bugs": {
+    "url": "https://github.com/FJCPC-EDU/dsh-magpie-connector/issues"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "icons",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "assets",
+    "screenshots.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  }
+}
