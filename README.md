@@ -2,6 +2,8 @@
 
 把 [magpie](https://usemagpie.ai) 网关接到 DeepSeek Harness：模型目录注入、额度显示、资源库技能下载/上传、Artifact、MCP 工具与共享记忆，都在「设置 → Magpie连接器」里。
 
+需要 DSH 0.2.3+；插件 HTTP 路由使用宿主原生鉴权。
+
 ![连接页](assets/screenshot-1.png)
 
 ## 它做什么
@@ -32,14 +34,14 @@ magpie 只接通它自己那台电脑上的 agent，所以这个插件不装着 
 
 agent 按下面几步做即可（都是普通 shell 命令，不需要手动改配置文件）：
 
-1. 确认环境：`dsh --version` 能跑（DeepSeek Harness 桌面版自带；CLI 版需在 `PATH` 里）。
+1. 确认环境：需要 DSH 0.2.3+（桌面版自带；CLI 版需在 `PATH` 里）。
 2. 从 GitHub 安装：
    ```
    dsh plugin add FJCPC-EDU/dsh-magpie-connector
    ```
    离线或要走预构建包时，改用 Release 里的 tarball：
    ```
-   dsh plugin add https://github.com/FJCPC-EDU/dsh-magpie-connector/releases/download/v0.9.7/dsh-magpie-connector-0.9.7.tgz
+   dsh plugin add https://github.com/FJCPC-EDU/dsh-magpie-connector/releases/download/v0.9.8/dsh-magpie-connector-0.9.8.tgz
    ```
 3. 重启 DSH（桌面版退出再打开；CLI 重启进程），让它加载 `cordis.patch.yml` 里的补丁。
 4. 打开「设置 → Magpie连接器 → 连接」，填 magpie 网关地址（例：`http://magpie.local:3425`）和网关密钥，点「保存并连接」。连接成功后右上角会显示网关版本与服务器数量。

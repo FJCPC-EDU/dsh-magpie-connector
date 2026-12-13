@@ -1030,6 +1030,7 @@ function jsonRoute(pathname, handler) {
   return {
     kind: 'exact',
     path: pathname,
+    auth: 'required',
     handler: async (req, res) => {
       try {
         const readOnly = pathname === `${BASE}/state` || pathname === `${BASE}/models` || pathname === `${BASE}/quota` || pathname === `${BASE}/routes`
@@ -1750,6 +1751,7 @@ function routes(ctx) {
     {
       kind: 'exact',
       path: `${BASE}/icon`,
+      auth: 'required',
       handler: async (req, res) => {
         const target = iconTarget(new URL(req.url || '/', 'http://localhost').searchParams.get('name'))
         if (!target) {

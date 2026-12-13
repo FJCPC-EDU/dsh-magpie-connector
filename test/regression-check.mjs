@@ -7,6 +7,9 @@ const home = mkdtempSync(fileURLToPath(new URL('.tmp-regression-', import.meta.u
 process.env.DSH_HOME = home
 mkdirSync(join(home, 'magpie-connector'))
 writeFileSync(join(home, 'magpie-connector/state.json'), JSON.stringify({ baseUrl: 'http://fixture.test', key: 'fixture', memoryDigest: false, quotaRefresh: { mode: 'off' } }))
+const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+assert.equal(manifest.version, '0.9.8')
+assert.equal(manifest.engines.dsh, '>=0.2.3')
 const { apply, internals: i } = await import('../index.js')
 const failures = []
 const check = async (name, fn) => {
@@ -37,6 +40,10 @@ try {
     credentials: { resolve: async () => undefined, set: async (name, value) => { secrets.set(name, value); if (name === 'MAGPIE_API_KEY') migratedKey = value } }, commands: { register: () => () => {} },
     systemPrompt: { context: () => () => {} }, skills: { registerProvider: () => () => {} },
     effect(fn) { cleanup = fn() },
+  })
+  await check('every registered web route requires native DSH authentication', () => {
+    assert.ok(routes.length > 0)
+    assert.ok(routes.every((route) => route.auth === 'required'))
   })
   await check('legacy plaintext credential migrates to secure storage', () => {
     assert.equal(migratedKey, 'fixture')

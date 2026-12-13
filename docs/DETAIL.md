@@ -4,6 +4,8 @@
 
 DeepSeek Harness 与远端 magpie 之间的桥。
 
+需要 DSH 0.2.3+；插件 HTTP 路由使用宿主原生鉴权。
+
 ## 为什么需要它
 
 magpie 只给**装在自己这台电脑上的** agent 补本地能力：Artifact、资源库技能、MCP 服务器。

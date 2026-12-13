@@ -54,10 +54,12 @@ jobs:
           node-version: 24
       - name: Pack
         run: npm pack
+      - name: Generate SHA-256 checksum
+        run: sha256sum ./*.tgz > SHA256SUMS
       - name: Publish release with tarball
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" ./*.tgz \
+          gh release create "$GITHUB_REF_NAME" ./*.tgz SHA256SUMS \
             --title "$GITHUB_REF_NAME" \
             --generate-notes

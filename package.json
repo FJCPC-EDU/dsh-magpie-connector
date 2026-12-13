@@ -1,6 +1,9 @@
 {
   "name": "dsh-magpie-connector",
-  "version": "0.9.7",
+  "version": "0.9.8",
+  "engines": {
+    "dsh": ">=0.2.3"
+  },
   "private": false,
   "type": "module",
   "license": "MIT",

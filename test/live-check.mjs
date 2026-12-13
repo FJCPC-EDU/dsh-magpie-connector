@@ -21,6 +21,20 @@ if (process.env.MGC_TOKEN) {
 }
 const baseHeaders = { origin: gui, ...(sessionCookie ? { cookie: sessionCookie } : {}) }
 async function check(name, fn) { await fn(); checks++; console.log('PASS', name) }
+await check('unauthenticated read and write routes return 401/403', async () => {
+  const read = await fetch(`${gui}/api/magpie-connector/state`, {
+    headers: { origin: gui },
+    signal: AbortSignal.timeout(10000),
+  })
+  assert.ok([401, 403].includes(read.status), `GET /state returned ${read.status}`)
+  const write = await fetch(`${gui}/api/magpie-connector/skills`, {
+    method: 'POST',
+    headers: { origin: gui, 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'save', name: 'auth-probe', content: '# probe' }),
+    signal: AbortSignal.timeout(10000),
+  })
+  assert.ok([401, 403].includes(write.status), `POST /skills returned ${write.status}`)
+})
 async function api(path, body, method, raw) {
   const response = await fetch(`${gui}/api/magpie-connector${path}`, {
     signal: AbortSignal.timeout(60000),
