@@ -881,7 +881,7 @@ async function pushSkillToLibrary(cfg, webKey, webUrl, dir, opts = {}) {
   }
   if (opts.overwrite === false) skill.name = `ds-${skill.name}`
   const session = await librarySession(cfg, webKey, webUrl)
-  return saveLibrarySkill(session, skill, opts.overwrite === true)
+  return saveLibrarySkill(session, skill)
 }
 
 function prepareLibrarySkill(dir, opts) {
@@ -937,13 +937,13 @@ async function librarySession(cfg, webKey, webUrl) {
   return { page, call }
 }
 
-async function saveLibrarySkill({ page, call }, { name, description, agents, raw, skipped }, overwrite) {
+async function saveLibrarySkill({ page, call }, { name, description, agents, raw, skipped }) {
   const filePath = `/api/library/skill?name=${encodeURIComponent(name)}&file=SKILL.md`
   let current = await call(filePath, 'GET')
   if (current === null) {
     await call('/api/library/skills/create', 'POST', { name, description, agents })
     current = await call(filePath, 'GET')
-  } else if (overwrite === false) throw new Error(`远端已有 ${name}，请确认覆盖或更换名称`)
+  }
   if (typeof current?.text !== 'string') throw new Error('未取得远端 SKILL.md 正文，已停止保存')
   await call('/api/library/skills/save', 'POST', { name, file: 'SKILL.md', text: raw, was: current.text })
   libraryCache = { key: '', at: 0, files: null }

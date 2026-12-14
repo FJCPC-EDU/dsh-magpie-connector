@@ -205,15 +205,15 @@ try {
     assert.equal(copied.name, 'ds-demo-skill')
     assert.equal(remote.get('demo-skill'), '# keep original')
     assert.equal(remote.get('ds-demo-skill'), body)
-    await assert.rejects(
-      () => pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { overwrite: false }),
-      /请确认覆盖或更换名称/,
-    )
+    remote.set('ds-demo-skill', '# existing ds copy')
+    const replacedCopy = await pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { overwrite: false })
+    assert.equal(replacedCopy.name, 'ds-demo-skill')
+    assert.equal(remote.get('ds-demo-skill'), body, 'declining original overwrite silently replaces an existing ds- copy')
     await pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { overwrite: true })
     assert.equal(remote.get('demo-skill'), body)
     assert.equal(seen.create, 2, 'create only original and ds- copy')
-    assert.equal(seen.save, 3, 'new upload, ds- copy and confirmed overwrite only')
-    console.log('self-check ok: fresh library confirmation, ds- copy, overwrite and prefix collision guard')
+    assert.equal(seen.save, 4, 'new upload, ds- copy, silent ds- replacement and confirmed overwrite')
+    console.log('self-check ok: no-name upload, confirmed overwrite, ds- copy and silent ds- replacement')
   } finally {
     await new Promise((resolve) => server.close(resolve))
     rmSync(work, { recursive: true, force: true })

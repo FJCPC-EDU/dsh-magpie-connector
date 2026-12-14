@@ -1045,7 +1045,7 @@ window.__ModuleLoader__.load({
       const body = { action: 'push', dir: entry.path, name: entry.name }
       const result = await request('/skills', body)
       if (!result.needsConfirmation) return result
-      const overwrite = confirmOverwrite(`资源库已存在「${result.name}」，是否覆盖？选择「取消」（否）将上传到 ds-${result.name} 文件夹，保留原条目。`)
+      const overwrite = confirmOverwrite(`资源库已存在「${result.name}」，是否覆盖？选择「取消」（否）将上传到 ds-${result.name} 文件夹，保留原条目；若该文件夹已存在，将直接覆盖。`)
       return request('/skills', { ...body, overwrite })
     }
 
@@ -1187,7 +1187,7 @@ window.__ModuleLoader__.load({
           title: '本机技能',
           actions: h(Btn, { size: 'sm', disabled: busy, onClick: load }, busy ? '读取中…' : '刷新'),
         },
-        h(Note, { text: `本机共 ${locals.length} 个技能。「资源库存在」表示远端有同名条目。上传时同名才询问覆盖；选否存到 ds- 前缀文件夹。移除只删远端副本。` }),
+        h(Note, { text: `本机共 ${locals.length} 个技能。「资源库存在」表示远端有同名条目。上传时同名才询问覆盖；选否存到 ds- 前缀文件夹，已有副本会直接覆盖。移除只删远端副本。` }),
         locals.length
           ? h(
               'div',

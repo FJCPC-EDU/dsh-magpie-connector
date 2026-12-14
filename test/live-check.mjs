@@ -189,17 +189,17 @@ try {
     assert.equal(remoteSkills.has('prefix-skill'), false)
     rmSync(localSkill, { recursive: true, force: true })
   })
-  await check('overwrite false rejects an existing ds- prefix without writing', async () => {
+  await check('overwrite false silently replaces an existing ds- prefix', async () => {
     const localSkill = join(home, 'skills', 'prefix-conflict')
     mkdirSync(localSkill, { recursive: true })
     writeFileSync(join(localSkill, 'SKILL.md'), '---\nname: prefix-conflict\ndescription: fixture\n---\n# Prefix conflict\n')
     remoteSkills.set('ds-prefix-conflict', '# existing prefixed fixture')
     const before = [...libraryOrder]
     const result = await api('/skills', { action: 'push', dir: localSkill, overwrite: false, webKey: 'fixture-web-key', webUrl: origin })
-    assert.equal(result.ok, false)
-    assert.match(result.error, /远端已有 ds-prefix-conflict/)
-    assert.equal(remoteSkills.get('ds-prefix-conflict'), '# existing prefixed fixture')
-    assert.deepEqual(libraryOrder, before)
+    assert.equal(result.ok, true)
+    assert.equal(result.name, 'ds-prefix-conflict')
+    assert.equal(remoteSkills.get('ds-prefix-conflict'), readFileSync(join(localSkill, 'SKILL.md'), 'utf8'))
+    assert.deepEqual(libraryOrder, [...before, 'save:ds-prefix-conflict'])
     rmSync(localSkill, { recursive: true, force: true })
   })
   await check('remote removal preserves local originals and permits uploading again', async () => {

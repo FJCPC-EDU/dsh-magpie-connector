@@ -8,7 +8,7 @@ process.env.DSH_HOME = home
 mkdirSync(join(home, 'magpie-connector'))
 writeFileSync(join(home, 'magpie-connector/state.json'), JSON.stringify({ baseUrl: 'http://fixture.test', key: 'fixture', memoryDigest: false, quotaRefresh: { mode: 'off' } }))
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(manifest.version, '0.9.9')
+assert.equal(manifest.version, '0.9.10')
 assert.equal(manifest.engines.dsh, '>=0.2.3')
 const { apply, internals: i } = await import('../index.js')
 const failures = []
