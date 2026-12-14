@@ -48,9 +48,9 @@ async function api(path, body, method, raw) {
 let remote = null
 const remoteSkills = new Map()
 const libraryOrder = []
-let failRemoval = false
+const libraryCalls = []
+let remoteRemoveCalls = 0
 let failSave = false
-let removalGate = null
 function tarGz(entries) {
   const blocks = []
   for (const [path, content] of entries) {
@@ -81,18 +81,14 @@ const server = createServer(async (req, res) => {
     if (req.headers.cookie !== FIXTURE_WEB_COOKIE) return send({ error: 'cookie missing' }, 401)
     let raw = ''; for await (const part of req) raw += part
     const body = raw ? JSON.parse(raw) : {}
+    libraryCalls.push({ method: req.method, path: url.pathname, name: url.searchParams.get('name') || body.name || '', file: url.searchParams.get('file') || body.file || '', was: body.was, text: body.text })
     if (url.pathname === '/api/library/skill') {
       const text = remoteSkills.get(url.searchParams.get('name'))
       return text === undefined ? send({ error: 'not found' }, 404) : send({ text })
     }
-    if (url.pathname.endsWith('/remove')) {
-      if (removalGate) { removalGate.enter(); await removalGate.wait }
-      if (failRemoval) return send({ error: 'fixture removal failed' }, 503)
-      libraryOrder.push(`remove:${body.name}`); remoteSkills.delete(body.name); return send({ ok: true })
-    }
     if (url.pathname.endsWith('/create')) { remote = '# created'; remoteSkills.set(body.name, remote); libraryOrder.push(`create:${body.name}`); return send({ ok: true }) }
     if (url.pathname.endsWith('/save')) {
-      if (failSave) return send({ error: 'fixture save failed' }, 503)
+      if (failSave) return send({ error: 'fixture save failed', detail: 'raw upstream payload' }, 503)
       if (body.was !== remoteSkills.get(body.name)) return send({ error: 'changed since opened' }, 409)
       remote = body.text; remoteSkills.set(body.name, body.text); libraryOrder.push(`save:${body.name}`); return send({ ok: true })
     }
@@ -150,85 +146,60 @@ try {
   await check('real host protects fixed provider', async () => assert.equal((await api('/models/remove', { provider: 'magpie', ids: ['x'], dropProvider: true })).ok, false))
   await check('empty MCP reply fails on real host', async () => assert.equal((await api('/hub', { action: 'tools' })).ok, false))
   const upload = { action: 'push', dir, webKey: 'fixture-web-key', webUrl: origin }
-  await check('skill create/save runs through real host', async () => {
+  await check('new skill upload calls create then reads the created SKILL.md and saves with exact was', async () => {
+    libraryCalls.length = 0
     const result = await api('/skills', upload)
-    assert.equal(result.ok, true); assert.match(remote, /# Live check/)
+    assert.equal(result.ok, true); assert.equal(result.operation, 'create')
+    const get = libraryCalls.find((call) => call.method === 'GET' && call.path === '/api/library/skill')
+    const createIndex = libraryCalls.findIndex((call) => call.path.endsWith('/create'))
+    const getIndex = libraryCalls.findIndex((call) => call.method === 'GET' && call.path === '/api/library/skill')
+    const saveIndex = libraryCalls.findIndex((call) => call.path.endsWith('/save'))
+    assert.ok(createIndex >= 0 && createIndex < getIndex && getIndex < saveIndex)
+    assert.equal(get.name, 'live-check'); assert.equal(get.file, 'SKILL.md')
+    assert.equal(libraryCalls[saveIndex].was, '# created')
+    assert.equal(libraryCalls[saveIndex].text, readFileSync(join(dir, 'SKILL.md'), 'utf8'))
+    assert.match(remote, /# Live check/)
   })
-  await check('existing remote skill asks for confirmation without writing', async () => {
-    const before = [...libraryOrder]
+  await check('same-name upload reads existing SKILL.md and overwrites with exact was', async () => {
+    libraryCalls.length = 0
+    const previous = remoteSkills.get('live-check')
     const result = await api('/skills', upload)
-    assert.equal(result.ok, true)
-    assert.equal(result.needsConfirmation, true)
-    assert.equal(result.name, 'live-check')
-    assert.deepEqual(libraryOrder, before)
-  })
-  await check('explicit overwrite updates the original remote skill', async () => {
-    assert.equal((await api('/skills', { ...upload, overwrite: true })).ok, true)
+    assert.equal(result.ok, true); assert.equal(result.operation, 'overwrite')
+    const get = libraryCalls.find((call) => call.method === 'GET' && call.path === '/api/library/skill')
+    const save = libraryCalls.find((call) => call.path.endsWith('/save'))
+    assert.equal(get.name, 'live-check'); assert.equal(get.file, 'SKILL.md')
+    assert.equal(save.was, previous)
+    assert.equal(save.text, readFileSync(join(dir, 'SKILL.md'), 'utf8'))
+    assert.equal(libraryCalls.some((call) => call.path.endsWith('/create')), false)
     assert.equal(remoteSkills.get('live-check'), readFileSync(join(dir, 'SKILL.md'), 'utf8'))
   })
-  await check('fresh remote library listing catches an externally added name', async () => {
-    const localSkill = join(home, 'skills', 'remote-added')
-    mkdirSync(localSkill, { recursive: true })
-    writeFileSync(join(localSkill, 'SKILL.md'), '---\nname: remote-added\ndescription: fixture\n---\n# External fixture\n')
-    remoteSkills.set('remote-added', '# external remote fixture')
-    const before = [...libraryOrder]
-    const result = await api('/skills', { action: 'push', dir: localSkill, webKey: 'fixture-web-key', webUrl: origin })
-    assert.equal(result.needsConfirmation, true)
-    assert.equal(result.name, 'remote-added')
-    assert.deepEqual(libraryOrder, before)
-    rmSync(localSkill, { recursive: true, force: true })
-  })
-  await check('overwrite false prefixes a new remote name with ds-', async () => {
-    const localSkill = join(home, 'skills', 'prefix-skill')
-    mkdirSync(localSkill, { recursive: true })
-    writeFileSync(join(localSkill, 'SKILL.md'), '---\nname: prefix-skill\ndescription: fixture\n---\n# Prefix fixture\n')
-    const result = await api('/skills', { action: 'push', dir: localSkill, overwrite: false, webKey: 'fixture-web-key', webUrl: origin })
-    assert.equal(result.ok, true)
-    assert.equal(result.name, 'ds-prefix-skill')
-    assert.equal(remoteSkills.get('ds-prefix-skill'), readFileSync(join(localSkill, 'SKILL.md'), 'utf8'))
-    assert.equal(remoteSkills.has('prefix-skill'), false)
-    rmSync(localSkill, { recursive: true, force: true })
-  })
-  await check('overwrite false silently replaces an existing ds- prefix', async () => {
-    const localSkill = join(home, 'skills', 'prefix-conflict')
-    mkdirSync(localSkill, { recursive: true })
-    writeFileSync(join(localSkill, 'SKILL.md'), '---\nname: prefix-conflict\ndescription: fixture\n---\n# Prefix conflict\n')
-    remoteSkills.set('ds-prefix-conflict', '# existing prefixed fixture')
-    const before = [...libraryOrder]
-    const result = await api('/skills', { action: 'push', dir: localSkill, overwrite: false, webKey: 'fixture-web-key', webUrl: origin })
-    assert.equal(result.ok, true)
-    assert.equal(result.name, 'ds-prefix-conflict')
-    assert.equal(remoteSkills.get('ds-prefix-conflict'), readFileSync(join(localSkill, 'SKILL.md'), 'utf8'))
-    assert.deepEqual(libraryOrder, [...before, 'save:ds-prefix-conflict'])
-    rmSync(localSkill, { recursive: true, force: true })
-  })
-  await check('remote removal preserves local originals and permits uploading again', async () => {
-    const localSkill = join(home, 'skills', 'live-remove')
-    mkdirSync(localSkill, { recursive: true })
-    writeFileSync(join(localSkill, 'SKILL.md'), '# local fixture')
-    remoteSkills.set('live-remove', '# remote fixture')
-    const request = { action: 'remove-remote', name: 'live-remove', webKey: 'fixture-web-key', webUrl: origin }
-    assert.equal((await api('/skills', request)).ok, false)
-    assert.equal(remoteSkills.has('live-remove'), true)
-    assert.equal(existsSync(join(localSkill, 'SKILL.md')), true)
-    assert.equal((await api('/skills', { ...request, confirm: true })).ok, true)
-    assert.equal(remoteSkills.has('live-remove'), false)
-    assert.equal(readFileSync(join(localSkill, 'SKILL.md'), 'utf8'), '# local fixture')
-    assert.equal((await api('/skills', { ...upload, dir: localSkill, name: 'live-remove' })).ok, true)
-    assert.equal(remoteSkills.has('live-remove'), true)
-    rmSync(localSkill, { recursive: true, force: true })
+  await check('remove deletes only tracked local copy and leaves remote body untouched', async () => {
+    const skillName = 'live-remove'
+    remoteSkills.set(skillName, '# remote fixture stays')
+    const installed = await api('/skills', { action: 'install', name: skillName })
+    assert.equal(installed.ok, true)
+    const localPath = join(home, 'skills', skillName)
+    assert.equal(existsSync(join(localPath, '.magpie-pulled')), true)
+    const beforeRemoves = remoteRemoveCalls
+    const removed = await api('/skills', { action: 'remove', name: skillName, confirm: true, webKey: 'fixture-web-key', webUrl: origin })
+    assert.equal(removed.ok, true); assert.equal(removed.localOnly, true)
+    assert.equal(existsSync(localPath), false)
+    const locals = await api('/skills', { action: 'locals' })
+    assert.equal(locals.local.some((item) => item.name === skillName), false)
+    assert.equal(remoteSkills.get(skillName), '# remote fixture stays')
+    assert.equal(remoteRemoveCalls, beforeRemoves)
   })
   await check('single upload failure releases the write lock', async () => {
     const local = join(home, 'skills', 'live-failure')
     mkdirSync(local, { recursive: true })
     writeFileSync(join(local, 'SKILL.md'), '# replacement snapshot')
     remoteSkills.set('live-failure', '# existing failure fixture')
-    const request = { action: 'push', dir: local, overwrite: true, webKey: 'fixture-web-key', webUrl: origin }
+    const request = { action: 'push', dir: local, webKey: 'fixture-web-key', webUrl: origin }
     try {
       failSave = true
       const result = await api('/skills', request)
       assert.equal(result.ok, false)
-      assert.match(result.error, /\/api\/library\/skills\/save → HTTP 503/)
+      assert.match(result.error, /\/api\/library\/skills\/save → HTTP 503 \{"error":"fixture save failed","detail":"raw upstream payload"\}/)
       failSave = false
       const retry = await api('/skills', request)
       assert.equal(retry.ok, true)
@@ -236,26 +207,6 @@ try {
     } finally {
       failSave = false
       rmSync(local, { recursive: true, force: true })
-    }
-  })
-  await check('concurrent remote write is blocked while a removal is pending', async () => {
-    let enter, release
-    const entered = new Promise((done) => { enter = done })
-    const wait = new Promise((done) => { release = done })
-    removalGate = { enter, wait }
-    const first = api('/skills', { action: 'remove-remote', confirm: true, name: 'live-failure', webKey: 'fixture-web-key', webUrl: origin })
-    try {
-      let timeout
-      try {
-        await Promise.race([entered, new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('removal fixture not reached')), 15000) })])
-      } finally { clearTimeout(timeout) }
-      const second = await api('/skills', upload)
-      assert.equal(second.ok, false)
-      assert.match(second.error, /资源库正在写入/)
-    } finally {
-      removalGate = null
-      release()
-      assert.equal((await first).ok, true)
     }
   })
   await check('disconnect disables service then stored credential reconnects without resubmission', async () => {

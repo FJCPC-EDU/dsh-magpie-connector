@@ -159,9 +159,8 @@ magpie 没有查询路由成员的接口（`/v1/magpie/routes` 之类都是 404�
 「技能」标签页有两张卡：**远端资源库**（`/v1/magpie/skills.tar.gz` 里的技能）和**本机技能**
 （`$DSH_HOME/skills/` 下的文件夹）。下载是远端 → 本机；上传是本机 → 远端。
 
-上传和移除控件放在每个「本机技能」条目的最右边，不再单独显示上传面板或 Agent 分配字段。
-资源库已有同名的技能显示「资源库存在」标签及「移除」按钮；所有本机技能都提供「上传到资源库」。
-每次上传先强制读取远端资源库清单，同名才弹「是否覆盖」：选是覆盖原条目，选否上传到 `ds-<技能名>` 文件夹并保留原条目；若此前缀副本已存在，则静默覆盖该副本。没有同名时直接上传。上传后重新读取清单更新标签；读取失败时暂停上传，避免误判。
+远端资源库行提供预览、下载，以及仅针对本机已下载副本的移除操作；移除要求确认，只删除带 `.magpie-pulled` 标记的本地目录，不调用远端删除接口。本机技能行只提供上传操作。
+每次上传先读取远端清单并读取对应 `SKILL.md` 正文：同名已存在则直接覆盖，不存在则先创建再保存；保存请求携带读到的正文作为 `was` 乐观锁值。响应标明 `create` 或 `overwrite`；读取失败时暂停上传，避免误判。
 Web 密钥沿用「连接」页保存的那一把。错误反馈保留**真实**状态码和响应体原文。
 
 - **下载**：把资源库那个技能的文件夹整套写进 `$DSH_HOME/skills/<名字>/`，并写入 `.magpie-pulled`
@@ -170,14 +169,12 @@ Web 密钥沿用「连接」页保存的那一把。错误反馈保留**真实**
 - **本机已有同名技能**（不是从资源库下载的）：下载按钮直接禁用，按钮上写明「本机已有同名技能」。
   用户原本就有的技能目录绝不覆盖、不移动、不复制。
 - **全部下载**：把远端每个技能过一遍，同名且非资源库来源的跳过并给出原因。
-- **本机技能** 把本机所有技能都列出来（包括从来没从资源库下载过的），从资源库下载来的名字后面
-  带一个「资源库」小标签；同一个技能重复下载仍然只显示一次。已存在同名资源库条目时显示「资源库存在」和「移除」；
-   「移除」在确认后删除远端副本，本机原稿保持不变，随后可再次上传。其它条目提供单项「上传到资源库」操作。
+- **远端资源库**的「移除」在确认后删除本机资源库下载副本，要求目标是普通目录且含 `.magpie-pulled` 标记；本机自有技能目录会保留。该按钮不会调用远端删除接口。
+- **本机技能**把本机所有技能都列出来（包括从来没从资源库下载过的），从资源库下载来的名字后面带「资源库」标签；每个条目只提供单项「上传到资源库」操作。
 - **上传本机技能到远端**：每个本机技能行的按钮直接上传该文件夹里的 `SKILL.md`（Web 密钥沿用「连接」页保存的那把，
   即 `/config` 页登录用的 `?k=` 后面那串，或 docker 环境里的 `MAGPIE_WEB_KEY`），
   就把它写进远端资源库；之后别的电脑经 `magpie-skills` 的 `get_skill` 即可读到。写入走远端 magpie
-  Web UI 的接口（网关的 `/v1/magpie/library` 只读）：`POST /api/library/skills/create` 建技能 →
-  `POST /api/library/skills/save` 写 `SKILL.md` 正文（`was` 用当前内容做乐观锁）。**已知上限**：
+   Web UI 的接口（网关的 `/v1/magpie/library` 只读）：先 `GET /api/library/skill?name=&file=SKILL.md` 读取正文；已有条目直接 `POST /api/library/skills/save {name,file,text,was}` 覆盖，不存在时先 `POST /api/library/skills/create {name,description,agents}`，再 GET 正文并 save。`was` 用当前内容做乐观锁。**已知上限**：
   网页端只能改已存在的文件、不能新增文件，所以本版只上传 `SKILL.md`；技能里其它文件会列出来但不传，
   要整套文件夹需在 magpie 本机用 `magpie library skill update`。
 - **真机核对过的接口边界**（magpie v0.1.6250，`GET /api/hello` 自报；2026-12-12）：
@@ -190,9 +187,8 @@ Web 密钥沿用「连接」页保存的那一把。错误反馈保留**真实**
     （技能还不存在时 400 `lstat … no such file or directory`，插件按「不存在」处理）→
     `POST /api/library/skills/create {name,description,agents}` → `POST /api/library/skills/save {name,file,text,was}`。
     `save` 对不存在的文件返回 400 `lstat …`，即无法新增附属文件。
-   - `POST /api/library/skills/remove {name}` 删除单个远端技能，「移除」操作使用该接口。
-  - 实测证据：用插件自身的 `pushSkillToLibrary` 上传 `SKILL.md` 成功（`ok:true`，附属文件进 `skipped`），
-    随后网关 `/v1/magpie/library` 与 `skills.tar.gz` 都能看到该技能名；用 `skills/remove` 删掉后回到原 5 个技能。
+   - 远端管理端还存在技能删除能力；本插件的「移除」按钮只处理本机下载副本，不调用远端删除能力。
+   - 上传 create/overwrite 与 `was` 乐观锁由 fixture gateway 自动化检查覆盖；本次不对远端删除能力执行实测。
 
 ## Artifact：读取与打开
 

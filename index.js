@@ -867,7 +867,7 @@ function walkFiles(root, prefix = '') {
  *   POST {page}/api/library/skills/create  {name, description, agents}  生成带 front matter 的 SKILL.md
  *   POST {page}/api/library/skills/save    {name, file:"SKILL.md", text, was}  写入正文
  * save 的 was 是乐观锁，必须等于文件当前内容，所以先 GET /api/library/skill 拿当前 text；
- * 拿不到（技能还不存在）就先 create 再 GET。
+ * 拿不到（技能还不存在）就先 create 再 GET。已有条目直接覆盖，不增加确认/改名分支。
  *
  * 已知上限（ponytail）：网页端的 save 只能改「已存在」的文件、不能新增文件，所以本版只
  * 上传 SKILL.md；技能里其它文件列进 skipped 如实回报。要整套文件夹需 magpie 端加新建文件
@@ -876,12 +876,8 @@ function walkFiles(root, prefix = '') {
 async function pushSkillToLibrary(cfg, webKey, webUrl, dir, opts = {}) {
   const skill = prepareLibrarySkill(dir, opts)
   const names = readLibrary(await libraryFiles(cfg, true))
-  if (names.includes(skill.name) && typeof opts.overwrite !== 'boolean') {
-    return { ok: true, needsConfirmation: true, name: skill.name }
-  }
-  if (opts.overwrite === false) skill.name = `ds-${skill.name}`
   const session = await librarySession(cfg, webKey, webUrl)
-  return saveLibrarySkill(session, skill)
+  return saveLibrarySkill(session, skill, names.includes(skill.name))
 }
 
 function prepareLibrarySkill(dir, opts) {
@@ -929,7 +925,7 @@ async function librarySession(cfg, webKey, webUrl) {
     if (method === 'GET' && (res.status === 404 || (res.status === 400 && /no such file or directory/i.test(message || rawBody)))) return null
     if (!res.ok || !answer || answer.error || answer.ok === false) {
       // 报远端真实说法：状态码 + 原文（不是 JSON 时贴响应体，别笼统写 404）。
-      const detail = String(rawBody || message).slice(0, 400)
+      const detail = String(rawBody || message)
       throw new Error(`${path} → HTTP ${res.status}${detail ? ` ${detail}` : '（空响应）'}`)
     }
     return answer
@@ -937,9 +933,10 @@ async function librarySession(cfg, webKey, webUrl) {
   return { page, call }
 }
 
-async function saveLibrarySkill({ page, call }, { name, description, agents, raw, skipped }) {
+async function saveLibrarySkill({ page, call }, { name, description, agents, raw, skipped }, listedExisting = false) {
   const filePath = `/api/library/skill?name=${encodeURIComponent(name)}&file=SKILL.md`
   let current = await call(filePath, 'GET')
+  const operation = current !== null || listedExisting ? 'overwrite' : 'create'
   if (current === null) {
     await call('/api/library/skills/create', 'POST', { name, description, agents })
     current = await call(filePath, 'GET')
@@ -947,7 +944,21 @@ async function saveLibrarySkill({ page, call }, { name, description, agents, raw
   if (typeof current?.text !== 'string') throw new Error('未取得远端 SKILL.md 正文，已停止保存')
   await call('/api/library/skills/save', 'POST', { name, file: 'SKILL.md', text: raw, was: current.text })
   libraryCache = { key: '', at: 0, files: null }
-  return { ok: true, name, description, page, uploaded: ['SKILL.md'], skipped }
+  return { ok: true, name, description, page, operation, uploaded: ['SKILL.md'], skipped }
+}
+
+/** Remove only a skill installed from the remote library; never call the remote delete API. */
+function uninstallPulledSkill(name, skillsDir = SKILLS_DIR) {
+  if (!SKILL_NAME.test(name)) throw new Error('技能名不合法')
+  const target = join(skillsDir, name)
+  const root = lstatSync(skillsDir, { throwIfNoEntry: false })
+  const folder = lstatSync(target, { throwIfNoEntry: false })
+  const marker = lstatSync(join(target, '.magpie-pulled'), { throwIfNoEntry: false })
+  if (!root?.isDirectory() || root.isSymbolicLink() || !folder?.isDirectory() || folder.isSymbolicLink() || !marker?.isFile() || marker.isSymbolicLink()) {
+    throw new Error(`${name} 不是普通的资源库下载目录，未删除`)
+  }
+  rmSync(target, { recursive: true, force: true })
+  return { ok: true, name, localOnly: true }
 }
 
 // 单项上传和移除互斥，失败也让下一次读取绕过旧缓存。
@@ -961,12 +972,6 @@ async function withLibraryWrite(operation) {
     libraryCache = { key: '', at: 0, files: null }
     libraryWriteBusy = false
   }
-}
-
-async function removeLibrarySkill({ call }, name) {
-  const answer = await call('/api/library/skills/remove', 'POST', { name })
-  if (!answer || typeof answer !== 'object' || Array.isArray(answer)) throw new Error('资源库未确认移除结果')
-  return { ok: true, name }
 }
 
 /* --------------------------------------------------------------- routes */
@@ -1892,21 +1897,10 @@ function routes(ctx) {
         const { files } = await load()
         return installSkill(cfg, files, skill)
       }
-      if (action === 'uninstall') {
+      if (action === 'uninstall' || action === 'remove') {
         const skill = text(body.name)
-        if (!SKILL_NAME.test(skill)) throw new Error('技能名不合法')
-        const target = join(SKILLS_DIR, skill)
-        if (!existsSync(join(target, '.magpie-pulled'))) throw new Error(`${skill} 不是从资源库下载的，未删除`)
-        rmSync(target, { recursive: true, force: true })
-        return { ok: true, name: skill }
-      }
-      if (action === 'remove-remote') {
-        const skill = text(body.name)
-        if (!SKILL_NAME.test(skill)) throw new Error('技能名不合法')
-        if (body.confirm !== true) throw new Error('移除远端技能需要显式确认')
-        const webKey = text(body.webKey) || storedWebKey
-        if (!webKey) throw new Error('先到「连接」页填写 Web 密钥')
-        return withLibraryWrite(async () => removeLibrarySkill(await librarySession(cfg, webKey, body.webUrl || cfg.webPage), skill))
+        if (body.confirm !== true) throw new Error('从本机移除技能需要显式确认')
+        return uninstallPulledSkill(skill)
       }
       if (action === 'sync') {
         const { files, names } = await load()
@@ -1934,7 +1928,6 @@ function routes(ctx) {
           name: text(body.name),
           description: text(body.description),
           agents: Array.isArray(body.agents) ? body.agents : [],
-          overwrite: typeof body.overwrite === 'boolean' ? body.overwrite : undefined,
         }))
       }
       throw new Error(`未知的技能动作：${action}`)
@@ -2171,4 +2164,4 @@ export async function apply(ctx) {
 }
 
 /** Test hook for test/self-check.mjs: the ustar reader, the folder grouping, the quota sum. */
-export const internals = { tarFiles, readLibrary, aggregateQuota, parseAmount, safeArchivePath, installSkill, remoteSkillRows, remoteSkillBody, webSession, pushSkillToLibrary, walkFiles, readWebPort, pageUrlFor }
+export const internals = { tarFiles, readLibrary, aggregateQuota, parseAmount, safeArchivePath, installSkill, uninstallPulledSkill, remoteSkillRows, remoteSkillBody, webSession, pushSkillToLibrary, walkFiles, readWebPort, pageUrlFor }

@@ -41,7 +41,7 @@ agent 按下面几步做即可（都是普通 shell 命令，不需要手动改�
    ```
    离线或要走预构建包时，改用 Release 里的 tarball：
    ```
-   dsh plugin add https://github.com/FJCPC-EDU/dsh-magpie-connector/releases/download/v0.9.10/dsh-magpie-connector-0.9.10.tgz
+   dsh plugin add https://github.com/FJCPC-EDU/dsh-magpie-connector/releases/download/v0.10.0/dsh-magpie-connector-0.10.0.tgz
    ```
 3. 重启 DSH（桌面版退出再打开；CLI 重启进程），让它加载 `cordis.patch.yml` 里的补丁。
 4. 打开「设置 → Magpie连接器 → 连接」，填 magpie 网关地址（例：`http://magpie.local:3425`）和网关密钥，点「保存并连接」。连接成功后右上角会显示网关版本与服务器数量。
@@ -65,7 +65,7 @@ agent 按下面几步做即可（都是普通 shell 命令，不需要手动改�
 ![模型页](assets/screenshot-4.png)
 
 - **模型**：读到网关目录后可以按供应商批量操作 ——「一键移除」把该供应商里已注入的模型条目全部拿掉，「一键更新」按网关当前目录整份重建（一次原子写入，不出现半成品配置）。执行前会二次确认，执行后回报移除/注入数量与失败项。
-- **技能**：远端资源库可预览、下载；本机技能行末可上传或移除远端副本，本机文件保留。同名条目标记「资源库存在」；上传实时读取资源库，同名才询问是否覆盖，选是覆盖原条目，选否上传到 `ds-<技能名>` 文件夹（已存在时静默覆盖）；附属文件不上传。
+- **技能**：远端资源库可预览、下载；本机技能行末可上传。上传时自动判断资源库是否已有同名技能：已存在则用乐观锁覆盖，不存在则新建；只上传 `SKILL.md`，附属文件会列出但跳过。远端行末删除图标只移除本机已下载副本，不会删除资源库条目。
 - **记忆**：搜 magpie 共享记忆，可把摘要作为一条动态上下文放进提示词。
 
 ![技能页](assets/screenshot-5.png)

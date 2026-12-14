@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import assert from 'node:assert/strict'
 
-const { tarFiles, readLibrary, aggregateQuota, parseAmount, safeArchivePath, installSkill, pushSkillToLibrary, walkFiles } = await import('../index.js').then((module) => module.internals)
+const { tarFiles, readLibrary, aggregateQuota, parseAmount, safeArchivePath, installSkill, uninstallPulledSkill, pushSkillToLibrary, walkFiles } = await import('../index.js').then((module) => module.internals)
 
 // Archive entries are untrusted: reject traversal, absolute, Windows, and empty path segments.
 assert.equal(safeArchivePath('alpha/SKILL.md'), true)
@@ -116,8 +116,10 @@ try {
   assert.throws(() => installSkill({ baseUrl: 'http://example.test' }, broken, 'demo', skillsDir), /EEXIST|ENOTDIR/)
   assert.equal(readFileSync(join(target, 'SKILL.md'), 'utf8'), 'old skill')
   assert.equal(readFileSync(join(target, 'conflict'), 'utf8'), 'file, not directory')
-  assert.equal(existsSync(join(target, '.magpie-pulled')), true)
-  assert.deepEqual(readdirSync(skillsDir), ['demo'])
+assert.equal(existsSync(join(target, '.magpie-pulled')), true)
+assert.deepEqual(readdirSync(skillsDir), ['demo'])
+assert.equal(uninstallPulledSkill('demo', skillsDir).localOnly, true)
+assert.equal(existsSync(target), false, 'uninstall removes only the locally pulled directory')
 
   // An empty Library still decompresses, and yields no skills.
   mkdirSync(join(work, 'empty'))
@@ -130,9 +132,7 @@ try {
   rmSync(work, { recursive: true, force: true })
 }
 
-// Upload path: a local skill folder pushed into the remote library through the Web UI
-// endpoints (create -> read current -> save with matching `was`). Mock the GUI with a
-// tiny HTTP server so the whole create/read/save handshake runs without a real magpie.
+// Upload routes: create missing skills, and update existing ones with optimistic-lock `was`.
 {
   const { createServer } = await import('node:http')
   const work = mkdtempSync(join(tmpdir(), 'magpie-connector-push-'))
@@ -146,7 +146,7 @@ try {
   const remote = new Map()
   const libraryRoot = join(work, 'library')
   mkdirSync(libraryRoot)
-  const seen = { create: 0, save: 0, was: null, saved: null, agents: null, description: null }
+  const seen = { create: 0, save: 0, get: [], was: [], saved: [], agents: null, description: null }
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x')
     const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)) }
@@ -166,7 +166,9 @@ try {
     for await (const chunk of req) text += chunk
     const input = text ? JSON.parse(text) : {}
     if (url.pathname === '/api/library/skill' && req.method === 'GET') {
-      const raw = remote.get(url.searchParams.get('name'))
+      const name = url.searchParams.get('name')
+      seen.get.push(name)
+      const raw = remote.get(name)
       if (raw === undefined) return send(404, { error: 'no skill' })
       return send(200, { file: 'SKILL.md', text: raw })
     }
@@ -176,9 +178,9 @@ try {
       return send(200, { ok: true, name: input.name })
     }
     if (url.pathname === '/api/library/skills/save' && req.method === 'POST') {
-      seen.save += 1; seen.was = input.was
+      seen.save += 1; seen.was.push(input.was); seen.saved.push(input.text)
       if (input.was !== remote.get(input.name)) return send(409, { error: 'changed since opened' })
-      remote.set(input.name, input.text); seen.saved = input.text
+      remote.set(input.name, input.text)
       return send(200, { ok: true, name: input.name })
     }
     return send(404, { error: 'unknown' })
@@ -188,32 +190,30 @@ try {
   try {
     const answer = await pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { agents: ['dsh'] })
     assert.equal(answer.name, 'demo-skill')
+    assert.equal(answer.operation, 'create', 'missing remote skill is created directly')
     assert.equal(answer.description, '演示用技能')
     assert.deepEqual(answer.uploaded, ['SKILL.md'])
     assert.deepEqual(answer.skipped, ['refs/note.md']) // 附加文件如实列出、未上传
     assert.equal(seen.create, 1, 'create once for a new skill')
     assert.equal(seen.save, 1, 'save once')
     assert.equal(remote.get('demo-skill'), body, 'remote SKILL.md now holds the local text')
-    assert.equal(seen.was, '---\nname: demo-skill\ndescription: 演示用技能\n---\n', 'was = the skeleton create wrote')
+    assert.equal(seen.was[0], '---\nname: demo-skill\ndescription: 演示用技能\n---\n', 'was = the skeleton create wrote')
 
-    // A fresh listing, not the previous upload's cached archive, triggers confirmation.
+    // Existing remote skill takes the overwrite path without asking or creating a second entry.
     const again = await pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { agents: ['dsh'] })
-    assert.equal(again.needsConfirmation, true)
-    assert.equal(seen.save, 1, 'confirmation probe must not write')
+    assert.equal(again.operation, 'overwrite')
+    assert.equal(seen.create, 1, 'existing entry is not recreated')
+    assert.equal(seen.save, 2, 'existing entry is saved directly')
+    assert.equal(seen.was[1], body, 'existing body is read as the optimistic lock value')
     remote.set('demo-skill', '# keep original')
-    const copied = await pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { overwrite: false })
-    assert.equal(copied.name, 'ds-demo-skill')
-    assert.equal(remote.get('demo-skill'), '# keep original')
-    assert.equal(remote.get('ds-demo-skill'), body)
-    remote.set('ds-demo-skill', '# existing ds copy')
-    const replacedCopy = await pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { overwrite: false })
-    assert.equal(replacedCopy.name, 'ds-demo-skill')
-    assert.equal(remote.get('ds-demo-skill'), body, 'declining original overwrite silently replaces an existing ds- copy')
-    await pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { overwrite: true })
+    const replaced = await pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir)
+    assert.equal(replaced.name, 'demo-skill')
+    assert.equal(replaced.operation, 'overwrite')
     assert.equal(remote.get('demo-skill'), body)
-    assert.equal(seen.create, 2, 'create only original and ds- copy')
-    assert.equal(seen.save, 4, 'new upload, ds- copy, silent ds- replacement and confirmed overwrite')
-    console.log('self-check ok: no-name upload, confirmed overwrite, ds- copy and silent ds- replacement')
+    assert.equal(seen.create, 1)
+    assert.equal(seen.save, 3)
+    assert.equal(seen.get.filter((name) => name === 'demo-skill').length, 4, 'each create/overwrite pass reads the current body')
+    console.log('self-check ok: missing skill create, existing skill overwrite, optimistic lock')
   } finally {
     await new Promise((resolve) => server.close(resolve))
     rmSync(work, { recursive: true, force: true })

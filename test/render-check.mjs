@@ -229,10 +229,11 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
   const marker = 'const [data, setData] = useState(null)'
   assert.ok(view.includes(marker), 'SkillsView state moved; update render-check')
   const seeded = {
-    skills: [{ name: 'uploaded-skill', files: 1 }],
+    skills: [{ name: 'uploaded-skill', files: 1 }, { name: 'remote-only', files: 2 }, { name: 'local-conflict', files: 1 }],
     skillsDir: '/tmp/skills',
     local: [
-      { dir: 'uploaded-skill', name: 'uploaded-skill', path: '/tmp/skills/uploaded-skill', files: 1 },
+      { dir: 'different-directory', name: 'uploaded-skill', path: '/tmp/skills/different-directory', files: 1, pulled: true },
+      { dir: 'local-conflict', name: 'local-conflict', path: '/tmp/skills/local-conflict', files: 1, pulled: false },
       { dir: 'local-skill', name: 'local-skill', path: '/tmp/skills/local-skill', files: 2 },
     ],
   }
@@ -248,34 +249,138 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
   const seen = new Map()
   seededModule.apply({ slots: { inject: (_slot, callback) => callback(), register: (registration, Component) => (seen.set(registration.name, Component), () => {}) } })
   const skillsHtml = renderToStaticMarkup(React.createElement(seen.get('settings.section'), {}))
-  for (const expected of ['资源库存在', '上传到资源库', '移除']) {
+  for (const expected of ['资源库存在', '覆盖上传', '>上传</button>', '无本机副本', '同名自动覆盖']) {
     assert.ok(skillsHtml.includes(expected), `seeded skills tab is missing ${expected}`)
   }
   assert.ok(!skillsHtml.includes('勾给哪些 Agent'), 'seeded skills tab still exposes agent assignment')
-  assert.equal((skillsHtml.match(/class="mgc-badge mgc-badge-ok">资源库存在/g) || []).length, 1, 'only the real matching skill gets the badge')
+  assert.equal((skillsHtml.match(/class="mgc-badge mgc-badge-ok">资源库存在/g) || []).length, 2, 'every matching skill name gets the remote badge')
+  assert.match(skillsHtml, /aria-label="移除「uploaded-skill」的本机副本"[^>]*><svg[^>]*aria-hidden="true"/)
+  assert.match(skillsHtml, /disabled=""[^>]*aria-label="「remote-only」无可移除的本机副本"/)
+  assert.match(skillsHtml, /disabled=""[^>]*aria-label="「local-conflict」无可移除的本机副本"/)
+  const localHtml = skillsHtml.slice(skillsHtml.indexOf('本机技能'))
+  assert.ok(!localHtml.includes('mgc-icon-btn') && !localHtml.includes('>移除</button>'), 'local rows must only offer upload')
+  for (const gone of ['ds- 前缀', '询问覆盖', '只删远端副本']) assert.ok(!skillsHtml.includes(gone))
+  assert.match(styleTags[0].textContent, /\.mgc-icon-btn\{[^}]*flex:none/)
+  assert.match(styleTags[0].textContent, /\.mgc-icon-btn:focus-visible\{[^}]*outline:2px/)
 }
 
-/* Run the exact UI upload handler: only a live server conflict asks yes/no. */
+/* Upload is one request: server decides create/overwrite, without confirmation or rename. */
 {
   const start = source.indexOf('async function uploadLocalSkill(')
   const end = source.indexOf('function SkillsView(', start)
   const upload = runInThisContext(`(${source.slice(start, end).trim()})`)
   const entry = { path: '/tmp/local', name: 'demo' }
-  for (const choice of [false, true]) {
+  for (const operation of ['create', 'overwrite']) {
     const calls = []
-    let prompts = 0
+    window.confirm = () => assert.fail('upload must not prompt')
     const result = await upload(entry, async (_path, body) => {
       calls.push(body)
-      return calls.length === 1 ? { needsConfirmation: true, name: 'demo' } : { name: choice ? 'demo' : 'ds-demo' }
-    }, (message) => { prompts++; assert.match(message, /是否覆盖/); return choice })
-    assert.equal(prompts, 1)
-    assert.equal(calls[1].overwrite, choice)
-    assert.equal(result.name, choice ? 'demo' : 'ds-demo')
+      assert.equal(_path, '/skills')
+      return { name: 'demo', operation }
+    })
+    assert.deepEqual(calls, [{ action: 'push', dir: '/tmp/local', name: 'demo' }])
+    assert.equal(result.operation, operation)
+    assert.equal(result.name, 'demo')
   }
-  let calls = 0
-  const result = await upload(entry, async () => { calls++; return { name: 'demo' } }, () => assert.fail('new skill must not prompt'))
-  assert.equal(calls, 1)
-  assert.equal(result.name, 'demo')
+  const failure = new Error('upstream literal error: 409')
+  await assert.rejects(upload(entry, async () => { throw failure }), (err) => err === failure)
+}
+
+/* Execute the actual SkillsView handlers against an in-memory API; no profile or remote writes. */
+{
+  const start = source.indexOf('async function uploadLocalSkill(')
+  const end = source.indexOf('/* ------------------------------------------------------ memory tab */', start)
+  const makeView = runInThisContext(`(h, useState, useCallback, useEffect, api, Card, Btn, Note, Badge, Empty, Pre, IconTrash) => {
+    ${source.slice(start, end)}
+    return SkillsView
+  }`)
+  const seeded = {
+    skills: [{ name: 'paired', files: 1 }, { name: 'remote-only', files: 1 }, { name: 'local-conflict', files: 1 }],
+    local: [{ name: 'paired', dir: 'alias-dir', path: '/fixture/alias-dir', pulled: true, files: 1 }, { name: 'local-conflict', dir: 'local-conflict', path: '/fixture/local-conflict', pulled: false, files: 1 }, { name: 'new', dir: 'new', path: '/fixture/new', files: 1 }],
+  }
+  function harness(request, busy = false) {
+    const state = [structuredClone(seeded), null, busy, '']
+    const notices = []
+    let cursor = 0
+    const View = makeView(
+      (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity).filter(Boolean) }),
+      () => { const slot = cursor++; return [state[slot], (value) => { state[slot] = value }] },
+      (callback) => callback, () => {}, request,
+      'Card', 'Btn', 'Note', 'Badge', 'Empty', 'Pre', 'IconTrash',
+    )
+    const render = () => { cursor = 0; return View({ onNotice: (...args) => notices.push(args) }) }
+    return { state, notices, render }
+  }
+  function nodes(tree, predicate) {
+    if (!tree || typeof tree !== 'object') return []
+    return [...(predicate(tree) ? [tree] : []), ...tree.children.flatMap((child) => nodes(child, predicate))]
+  }
+  const row = (tree, key) => nodes(tree, (node) => node.props.key === key)[0]
+  const trash = (tree, name) => row(tree, 'r:' + name).children.at(-1).children.at(-1)
+  const upload = (tree, name) => row(tree, 'l:' + name).children.at(-1).children[0]
+
+  let calls = []
+  const ui = harness(async (path, body) => {
+    assert.equal(path, '/skills')
+    calls.push(body)
+    if (body.action === 'remove') return { localOnly: true }
+    if (body.action === 'list') return { skills: seeded.skills, local: seeded.local.slice(1) }
+    if (body.action === 'locals') return { local: seeded.local.slice(1) }
+    assert.fail(`unexpected action ${body.action}`)
+  })
+  let prompts = 0
+  window.confirm = (message) => { prompts++; assert.match(message, /从本机移除「paired」/); assert.match(message, /远端资源库会保留/); return false }
+  let tree = ui.render()
+  assert.equal(trash(tree, 'paired').type, 'button')
+  assert.equal(trash(tree, 'paired').props.disabled, false, 'match by skill name, not directory')
+  assert.equal(trash(tree, 'remote-only').props.disabled, true)
+  assert.equal(trash(tree, 'local-conflict').props.disabled, true, 'untracked same-name skill must not expose removal')
+  await trash(tree, 'remote-only').props.onClick()
+  await trash(tree, 'local-conflict').props.onClick()
+  assert.equal(prompts, 0, 'absent local copy must not ask or mutate')
+  await trash(tree, 'paired').props.onClick()
+  assert.equal(prompts, 1)
+  assert.deepEqual(calls, [], 'cancel must not call API')
+  window.confirm = () => true
+  await trash(tree, 'paired').props.onClick()
+  assert.deepEqual(calls, [{ action: 'remove', name: 'paired', confirm: true }, { action: 'list', fresh: true }, { action: 'locals' }])
+  assert.deepEqual(ui.notices, [['已从本机移除「paired」，远端资源库已保留。', 'ok']])
+  assert.equal(trash(ui.render(), 'paired').props.disabled, true, 'refresh removes local copy state')
+  assert.equal(row(ui.render(), 'l:alias-dir'), undefined)
+
+  const busyUI = harness(async () => assert.fail('busy UI must not request'), true)
+  window.confirm = () => assert.fail('busy UI must not confirm')
+  tree = busyUI.render()
+  assert.equal(trash(tree, 'paired').props.disabled, true)
+  await trash(tree, 'paired').props.onClick()
+
+  for (const operation of ['create', 'overwrite']) {
+    calls = []
+    const uploader = harness(async (_path, body) => {
+      calls.push(body)
+      if (body.action === 'push') return { name: 'paired', operation, skipped: ['extra.txt'] }
+      return body.action === 'list' ? seeded : { local: seeded.local }
+    })
+    window.confirm = () => assert.fail('uploads must never confirm')
+    await upload(uploader.render(), 'alias-dir').props.onClick()
+    assert.deepEqual(calls[0], { action: 'push', dir: '/fixture/alias-dir', name: 'paired' })
+    assert.equal(calls.length, 3, 'upload refreshes both lists once')
+    assert.deepEqual(uploader.notices, [[`paired：${operation === 'create' ? '已新建上传' : '已覆盖上传'} SKILL.md；1 个附加文件未上传。`, 'ok']])
+  }
+  for (const action of ['push', 'remove']) {
+    const failure = 'upstream literal error: permission=denied (原文)'
+    const failed = harness(async (_path, body) => {
+      if (body.action === action) throw new Error(failure)
+      return body.action === 'list' ? seeded : { local: seeded.local }
+    })
+    window.confirm = () => true
+    tree = failed.render()
+    await (action === 'push' ? upload(tree, 'alias-dir') : trash(tree, 'paired')).props.onClick()
+    assert.deepEqual(failed.notices, [[failure, 'err']], `${action} must surface the original error`)
+    assert.equal(failed.state[2], false, 'failure must release busy state')
+    assert.equal(trash(failed.render(), 'paired').props.disabled, false, 'failed removal keeps local row')
+  }
+  console.log('skills interaction ok: name matching, trailing trash, cancel/confirm, local refresh, busy/no-copy guards, create/overwrite, raw errors')
 }
 
 /* The quota tab with real payloads: ProviderRows only runs on data, so seed it here —

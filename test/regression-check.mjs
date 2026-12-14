@@ -8,7 +8,7 @@ process.env.DSH_HOME = home
 mkdirSync(join(home, 'magpie-connector'))
 writeFileSync(join(home, 'magpie-connector/state.json'), JSON.stringify({ baseUrl: 'http://fixture.test', key: 'fixture', memoryDigest: false, quotaRefresh: { mode: 'off' } }))
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(manifest.version, '0.9.10')
+assert.equal(manifest.version, '0.10.0')
 assert.equal(manifest.engines.dsh, '>=0.2.3')
 const { apply, internals: i } = await import('../index.js')
 const failures = []
@@ -113,23 +113,31 @@ try {
     const answer = await call('/hub', { action: 'tools' })
     assert.equal(answer.ok, false)
   })
-  await check('remote skill removal requires confirmation and preserves local originals', async () => {
+  await check('remote row removal deletes only the locally pulled copy', async () => {
     const local = join(home, 'skills', 'fixture-skill')
     mkdirSync(local, { recursive: true })
     writeFileSync(join(local, 'SKILL.md'), '# fixture')
-    let deletes = 0
+    writeFileSync(join(local, '.magpie-pulled'), 'from=http://fixture.test\nskill=fixture-skill\n')
+    let remoteCalls = 0
     globalThis.fetch = async (url) => {
-      if (new URL(url).pathname === '/') return new Response('', { status: 303, headers: { 'set-cookie': 'fixture=session' } })
-      deletes++
-      return Response.json({ ok: true })
+      remoteCalls++
+      throw new Error(`unexpected remote request: ${url}`)
     }
-    const request = { action: 'remove-remote', name: 'fixture-skill', webKey: 'fixture' }
+    const request = { action: 'uninstall', name: 'fixture-skill' }
     assert.equal((await call('/skills', request)).ok, false)
-    assert.equal(deletes, 0)
-    assert.equal(existsSync(join(local, 'SKILL.md')), true)
-    assert.equal((await call('/skills', { ...request, confirm: true })).ok, true)
-    assert.equal(deletes, 1)
-    assert.equal(readFileSync(join(local, 'SKILL.md'), 'utf8'), '# fixture')
+    assert.equal(existsSync(local), true, 'missing confirmation keeps local folder')
+    const removed = await call('/skills', { ...request, confirm: true })
+    assert.equal(removed.ok, true)
+    assert.equal(removed.localOnly, true)
+    assert.equal(remoteCalls, 0, 'local removal performs no remote API calls')
+    assert.equal(existsSync(local), false, 'pulled local folder is removed')
+    const locals = await call('/skills', { action: 'locals' })
+    assert.equal(locals.local.some((entry) => entry.dir === 'fixture-skill'), false)
+    mkdirSync(local)
+    writeFileSync(join(local, 'SKILL.md'), '# user original')
+    assert.equal((await call('/skills', { ...request, confirm: true })).ok, false)
+    assert.equal(readFileSync(join(local, 'SKILL.md'), 'utf8'), '# user original')
+    assert.equal(remoteCalls, 0, 'local uninstall never contacts the remote library')
   })
   await check('web port falls back to 3430 and the page URL is derived', () => {
     assert.equal(i.readWebPort(undefined), 3430)
