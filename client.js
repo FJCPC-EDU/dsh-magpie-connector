@@ -70,8 +70,6 @@ window.__ModuleLoader__.load({
 .mgc-badge{display:inline-flex;align-items:center;height:20px;padding:0 6px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xs,4px);font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}
 .mgc-badge-ok{color:var(--dsw-alias-state-success-primary);border-color:currentColor}
 .mgc-badge-warn{color:var(--dsw-alias-state-warn-primary);border-color:currentColor}
-.mgc-btn-round{width:30px;height:30px;flex:none;padding:0;border-radius:50%;font-size:16px;line-height:1}
-.mgc-replace-label{display:inline-flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap;color:var(--dsw-alias-label-secondary)}
 .mgc-skill-acts{align-self:center}
 .mgc-pre{margin:0;padding:10px 12px;max-height:340px;overflow:auto;border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.08));font-family:var(--dsw-font-mono,ui-monospace,Menlo,Consolas,monospace);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}
 .mgc-empty{padding:16px 0;font-size:14px;line-height:22px;color:var(--dsw-alias-label-secondary)}
@@ -227,8 +225,8 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'mgc-card' }, head, children)
     }
 
-    function Btn({ children, onClick, variant, size, disabled, title, type, round, ariaLabel }) {
-      const cls = 'mgc-btn' + (variant ? ' mgc-btn-' + variant : ' mgc-btn-ghost') + (size === 'sm' ? ' mgc-btn-sm' : '') + (round ? ' mgc-btn-round' : '')
+    function Btn({ children, onClick, variant, size, disabled, title, type, ariaLabel }) {
+      const cls = 'mgc-btn' + (variant ? ' mgc-btn-' + variant : ' mgc-btn-ghost') + (size === 'sm' ? ' mgc-btn-sm' : '')
       return h('button', { type: type || 'button', className: cls, onClick, disabled, title, 'aria-label': ariaLabel }, children)
     }
 
@@ -273,8 +271,8 @@ window.__ModuleLoader__.load({
     }
 
     function Notice({ notice }) {
-      if (!notice) return null
-      return h(Note, { text: notice.text, tone: notice.tone === 'ok' ? 'ok' : notice.tone === 'warn' ? 'warn' : 'err' })
+      return h('div', { role: 'status', 'aria-live': 'polite', 'aria-atomic': true },
+        notice ? h(Note, { text: notice.text, tone: notice.tone === 'ok' ? 'ok' : notice.tone === 'warn' ? 'warn' : 'err' }) : null)
     }
 
     /* ------------------------------------------------------ connect tab */
@@ -1043,6 +1041,14 @@ window.__ModuleLoader__.load({
     }
 
     /* ------------------------------------------------------ skills tab */
+    async function uploadLocalSkill(entry, request, confirmOverwrite) {
+      const body = { action: 'push', dir: entry.path, name: entry.name }
+      const result = await request('/skills', body)
+      if (!result.needsConfirmation) return result
+      const overwrite = confirmOverwrite(`资源库已存在「${result.name}」，是否覆盖？选择「取消」（否）将上传到 ds-${result.name} 文件夹，保留原条目。`)
+      return request('/skills', { ...body, overwrite })
+    }
+
     function SkillsView({ onNotice }) {
       const [data, setData] = useState(null)
       const [detail, setDetail] = useState(null)
@@ -1081,7 +1087,7 @@ window.__ModuleLoader__.load({
           return payload
         } catch (err) {
           onNotice(err.message, 'err')
-          if (body.action === 'replace-library' || body.action === 'remove-remote') await load()
+          if (body.action === 'remove-remote') await load()
           return null
         } finally {
           setBusy(false)
@@ -1097,21 +1103,22 @@ window.__ModuleLoader__.load({
           `${name}：下载了 ${answer.written} 个文件${answer.backup ? `，旧的备份到 ${answer.backup}` : ''}。`,
         )
 
-      const upload = (entry) =>
-        act({ action: 'push', dir: entry.path, name: entry.name }, (answer) =>
-          `${answer.name}：已上传 SKILL.md${answer.skipped?.length ? `；${answer.skipped.length} 个附加文件未上传` : ''}。`,
-        )
+      const upload = async (entry) => {
+        setBusy(true)
+        try {
+          const answer = await uploadLocalSkill(entry, api, (message) => window.confirm(message))
+          onNotice(`${answer.name}：已上传 SKILL.md${answer.skipped?.length ? `；${answer.skipped.length} 个附加文件未上传` : ''}。`, 'ok')
+        } catch (err) {
+          onNotice(err.message, 'err')
+        } finally {
+          await load()
+          setBusy(false)
+        }
+      }
 
       const removeRemote = (name) => {
         if (typeof window === 'undefined' || !window.confirm(`从远端资源库移除「${name}」及其附属文件？本机文件会保留。`)) return
         return act({ action: 'remove-remote', name, confirm: true }, `已从资源库移除「${name}」，本机文件已保留。`)
-      }
-
-      const replaceLibrary = async () => {
-        if (typeof window === 'undefined' || !window.confirm(`将移除远端全部 ${remote.length} 个技能及附属文件，再上传本机 ${locals.length} 个技能的 SKILL.md。附属文件不会上传，中途失败可能留下部分结果。继续吗？`)) return
-        await act({ action: 'replace-library', confirm: true }, (result) =>
-          `资源库已重建：移除 ${result.removed.length} 个，上传 ${result.uploaded.length} 个，跳过 ${result.skipped} 个附属文件。`,
-        )
       }
 
       const downloadAll = async () => {
@@ -1178,17 +1185,9 @@ window.__ModuleLoader__.load({
         Card,
         {
           title: '本机技能',
-          actions: h(
-            'div',
-            { className: 'mgc-row' },
-            h(Btn, { size: 'sm', disabled: busy, onClick: load }, busy ? '读取中…' : '刷新'),
-            h('label', { className: 'mgc-replace-label' },
-              h(Btn, { round: true, variant: 'danger', disabled: busy || !!error || !locals.length, onClick: replaceLibrary, title: '先清空远端，再上传本机技能', ariaLabel: '覆盖资源库' }, '↻'),
-              '覆盖资源库',
-            ),
-          ),
+          actions: h(Btn, { size: 'sm', disabled: busy, onClick: load }, busy ? '读取中…' : '刷新'),
         },
-        h(Note, { text: `本机共 ${locals.length} 个技能。「已上传」表示远端有同名技能。移除只删远端副本。覆盖资源库会先清空远端，再上传本机技能的 SKILL.md。` }),
+        h(Note, { text: `本机共 ${locals.length} 个技能。「资源库存在」表示远端有同名条目。上传时同名才询问覆盖；选否存到 ds- 前缀文件夹。移除只删远端副本。` }),
         locals.length
           ? h(
               'div',
@@ -1201,15 +1200,13 @@ window.__ModuleLoader__.load({
                   h(
                     'div',
                     { className: 'mgc-item-main' },
-                    h('div', { className: 'mgc-item-name' }, entry.name, entry.pulled ? h(Badge, { text: '资源库' }) : null),
+                    h('div', { className: 'mgc-item-name' }, entry.name, entry.pulled ? h(Badge, { text: '资源库' }) : null, uploaded ? h(Badge, { text: '资源库存在', tone: 'ok' }) : null),
                     h('div', { className: 'mgc-item-id' }, [`${entry.files} 个文件`, entry.dir !== entry.name ? entry.dir : '', entry.description].filter(Boolean).join(' · ')),
                   ),
                   h(
                     'div',
                     { className: 'mgc-item-acts mgc-skill-acts' },
-                    uploaded
-                      ? h(Badge, { text: '已上传', tone: 'ok' })
-                      : h(Btn, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => upload(entry) }, busy ? '上传中…' : '上传到资源库'),
+                    h(Btn, { size: 'sm', variant: 'primary', disabled: busy || !!error, onClick: () => upload(entry) }, busy ? '上传中…' : '上传到资源库'),
                     uploaded
                       ? h(Btn, { size: 'sm', variant: 'danger', disabled: busy, title: '从远端资源库移除，保留本机文件', onClick: () => removeRemote(uploaded.name) }, '移除')
                       : null,

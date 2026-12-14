@@ -875,8 +875,13 @@ function walkFiles(root, prefix = '') {
  */
 async function pushSkillToLibrary(cfg, webKey, webUrl, dir, opts = {}) {
   const skill = prepareLibrarySkill(dir, opts)
+  const names = readLibrary(await libraryFiles(cfg, true))
+  if (names.includes(skill.name) && typeof opts.overwrite !== 'boolean') {
+    return { ok: true, needsConfirmation: true, name: skill.name }
+  }
+  if (opts.overwrite === false) skill.name = `ds-${skill.name}`
   const session = await librarySession(cfg, webKey, webUrl)
-  return saveLibrarySkill(session, skill, opts.overwrite)
+  return saveLibrarySkill(session, skill, opts.overwrite === true)
 }
 
 function prepareLibrarySkill(dir, opts) {
@@ -945,7 +950,7 @@ async function saveLibrarySkill({ page, call }, { name, description, agents, raw
   return { ok: true, name, description, page, uploaded: ['SKILL.md'], skipped }
 }
 
-// 单项上传、移除和整库替换互斥，失败也让下一次读取绕过旧缓存。
+// 单项上传和移除互斥，失败也让下一次读取绕过旧缓存。
 let libraryWriteBusy = false
 async function withLibraryWrite(operation) {
   if (libraryWriteBusy) throw new Error('资源库正在写入，请等待完成')
@@ -962,40 +967,6 @@ async function removeLibrarySkill({ call }, name) {
   const answer = await call('/api/library/skills/remove', 'POST', { name })
   if (!answer || typeof answer !== 'object' || Array.isArray(answer)) throw new Error('资源库未确认移除结果')
   return { ok: true, name }
-}
-
-async function replaceLibraryWithLocalSkills(cfg, webKey, webUrl) {
-  if (!webKey) throw new Error('先到「连接」页填写 Web 密钥')
-  const local = localSkills().map((entry) => prepareLibrarySkill(entry.path, { name: entry.name }))
-  if (!local.length) throw new Error('本机没有包含 SKILL.md 的技能，未清理远端资源库')
-  const names = local.map((entry) => entry.name)
-  if (local.some((entry) => !entry.raw.trim())) throw new Error('本机有空白 SKILL.md，未清理远端资源库')
-  if (new Set(names).size !== names.length) throw new Error('本机存在重复技能名称，未清理远端资源库')
-  const files = await libraryFiles(cfg, true)
-  const session = await librarySession(cfg, webKey, webUrl)
-  const namesToRemove = readLibrary(files)
-  const removed = []
-  for (const name of namesToRemove) {
-    try {
-      await removeLibrarySkill(session, name)
-      removed.push(name)
-    } catch (error) {
-      throw new Error(`覆盖中止：已移除 ${removed.length}/${namesToRemove.length} 个技能，尚未开始上传；失败项「${name}」：${failureText(error)}`)
-    }
-  }
-  if (removed.length && readLibrary(await libraryFiles(cfg, true)).length) {
-    throw new Error(`覆盖中止：已提交 ${removed.length} 次移除，远端仍有技能，尚未上传。请刷新核对`)
-  }
-  const uploaded = []
-  for (const entry of local) {
-    try {
-      const result = await saveLibrarySkill(session, entry, false)
-      uploaded.push(result.name)
-    } catch (error) {
-      throw new Error(`覆盖未完成：已移除 ${removed.length} 个、已上传 ${uploaded.length}/${local.length} 个技能；失败项「${entry.name}」：${failureText(error)}`)
-    }
-  }
-  return { ok: true, removed, uploaded, skipped: local.reduce((count, item) => count + item.skipped.length, 0) }
 }
 
 /* --------------------------------------------------------------- routes */
@@ -1882,8 +1853,7 @@ function routes(ctx) {
     jsonRoute(`${BASE}/skills`, async ({ body }) => {
       const cfg = config()
       const action = text(body.action) || 'list'
-      /* 资源库 tar.gz 只有部分动作需要。push / uninstall / locals 不该因它失败：
-         局域网共享模式下该端点会 403，以前无条件拉包会把上传和卸载一起带崩。 */
+      /* 只在依赖远端清单的动作读取 tar.gz；上传也需要新清单判断同名。 */
       let lib = null
       const load = async () => {
         if (!lib) {
@@ -1964,12 +1934,8 @@ function routes(ctx) {
           name: text(body.name),
           description: text(body.description),
           agents: Array.isArray(body.agents) ? body.agents : [],
-          overwrite: body.overwrite === true,
+          overwrite: typeof body.overwrite === 'boolean' ? body.overwrite : undefined,
         }))
-      }
-      if (action === 'replace-library') {
-        if (body.confirm !== true) throw new Error('覆盖资源库需要显式确认')
-        return withLibraryWrite(() => replaceLibraryWithLocalSkills(cfg, text(body.webKey) || storedWebKey, body.webUrl || cfg.webPage))
       }
       throw new Error(`未知的技能动作：${action}`)
     }),

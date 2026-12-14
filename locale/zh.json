@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Magpie连接器",
-    "description": "连接远端 magpie 网关：供应商额度、模型注入、Artifact、技能逐项上传/移除与整库覆盖、记忆及 MCP。",
+    "description": "连接远端 magpie 网关：供应商额度、模型注入、Artifact、技能逐项上传/移除、同名覆盖确认或 ds- 副本、记忆及 MCP。",
     "detail": "docs/DETAIL.md"
   }
 }

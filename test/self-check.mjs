@@ -143,29 +143,42 @@ try {
   writeFileSync(join(skillDir, 'refs', 'note.md'), 'extra\n')
   assert.deepEqual(walkFiles(skillDir).sort(), ['SKILL.md', 'refs/note.md'])
 
-  let remote = null // server-side skill text; null = skill does not exist yet
+  const remote = new Map()
+  const libraryRoot = join(work, 'library')
+  mkdirSync(libraryRoot)
   const seen = { create: 0, save: 0, was: null, saved: null, agents: null, description: null }
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x')
     const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)) }
+    if (url.pathname === '/v1/magpie/skills.tar.gz') {
+      for (const [name, raw] of remote) {
+        mkdirSync(join(libraryRoot, name), { recursive: true })
+        writeFileSync(join(libraryRoot, name, 'SKILL.md'), raw)
+      }
+      const archive = join(work, 'library.tar.gz')
+      execFileSync('tar', ['-czf', archive, '-C', libraryRoot, '.'], { stdio: 'ignore' })
+      res.writeHead(200, { 'content-type': 'application/gzip' })
+      return res.end(readFileSync(archive))
+    }
     if (url.pathname === '/' ) { res.writeHead(302, { 'set-cookie': 'magpie_session=ok; Path=/' }); return res.end() }
     if (req.headers.cookie !== 'magpie_session=ok') return send(401, { error: 'no cookie' })
     let text = ''
     for await (const chunk of req) text += chunk
     const input = text ? JSON.parse(text) : {}
     if (url.pathname === '/api/library/skill' && req.method === 'GET') {
-      if (remote === null) return send(404, { error: 'no skill' })
-      return send(200, { file: 'SKILL.md', text: remote })
+      const raw = remote.get(url.searchParams.get('name'))
+      if (raw === undefined) return send(404, { error: 'no skill' })
+      return send(200, { file: 'SKILL.md', text: raw })
     }
     if (url.pathname === '/api/library/skills/create' && req.method === 'POST') {
       seen.create += 1; seen.agents = input.agents; seen.description = input.description
-      remote = `---\nname: ${input.name}\ndescription: ${input.description}\n---\n`
+      remote.set(input.name, `---\nname: ${input.name}\ndescription: ${input.description}\n---\n`)
       return send(200, { ok: true, name: input.name })
     }
     if (url.pathname === '/api/library/skills/save' && req.method === 'POST') {
       seen.save += 1; seen.was = input.was
-      if (input.was !== remote) return send(409, { error: 'changed since opened' })
-      remote = input.text; seen.saved = input.text
+      if (input.was !== remote.get(input.name)) return send(409, { error: 'changed since opened' })
+      remote.set(input.name, input.text); seen.saved = input.text
       return send(200, { ok: true, name: input.name })
     }
     return send(404, { error: 'unknown' })
@@ -173,27 +186,34 @@ try {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${server.address().port}`
   try {
-    const answer = await pushSkillToLibrary({ baseUrl: origin }, 'k-test', origin, skillDir, { agents: ['dsh'] })
+    const answer = await pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { agents: ['dsh'] })
     assert.equal(answer.name, 'demo-skill')
     assert.equal(answer.description, '演示用技能')
     assert.deepEqual(answer.uploaded, ['SKILL.md'])
     assert.deepEqual(answer.skipped, ['refs/note.md']) // 附加文件如实列出、未上传
     assert.equal(seen.create, 1, 'create once for a new skill')
     assert.equal(seen.save, 1, 'save once')
-    assert.equal(remote, body, 'remote SKILL.md now holds the local text')
+    assert.equal(remote.get('demo-skill'), body, 'remote SKILL.md now holds the local text')
     assert.equal(seen.was, '---\nname: demo-skill\ndescription: 演示用技能\n---\n', 'was = the skeleton create wrote')
 
-    // Second push of an existing skill must skip create and update in place.
-    const again = await pushSkillToLibrary({ baseUrl: origin }, 'k-test', origin, skillDir, { agents: ['dsh'] })
-    assert.equal(again.name, 'demo-skill')
-    assert.equal(seen.create, 1, 'no second create for an existing skill')
-    assert.equal(seen.save, 2, 'save again (update)')
+    // A fresh listing, not the previous upload's cached archive, triggers confirmation.
+    const again = await pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { agents: ['dsh'] })
+    assert.equal(again.needsConfirmation, true)
+    assert.equal(seen.save, 1, 'confirmation probe must not write')
+    remote.set('demo-skill', '# keep original')
+    const copied = await pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { overwrite: false })
+    assert.equal(copied.name, 'ds-demo-skill')
+    assert.equal(remote.get('demo-skill'), '# keep original')
+    assert.equal(remote.get('ds-demo-skill'), body)
     await assert.rejects(
-      () => pushSkillToLibrary({ baseUrl: origin }, 'k-test', origin, skillDir, { overwrite: false }),
+      () => pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { overwrite: false }),
       /请确认覆盖或更换名称/,
     )
-    assert.equal(seen.save, 2, 'overwrite=false does not save an existing skill')
-    console.log('self-check ok: push skill create/read/save handshake and overwrite guard')
+    await pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, skillDir, { overwrite: true })
+    assert.equal(remote.get('demo-skill'), body)
+    assert.equal(seen.create, 2, 'create only original and ds- copy')
+    assert.equal(seen.save, 3, 'new upload, ds- copy and confirmed overwrite only')
+    console.log('self-check ok: fresh library confirmation, ds- copy, overwrite and prefix collision guard')
   } finally {
     await new Promise((resolve) => server.close(resolve))
     rmSync(work, { recursive: true, force: true })
@@ -218,7 +238,7 @@ try {
   const origin = `http://127.0.0.1:${server.address().port}`
   try {
     await assert.rejects(
-      () => pushSkillToLibrary({ baseUrl: origin }, 'k-test', origin, dir, {}),
+      () => pushSkillToLibrary({ baseUrl: origin, key: 'fixture-gateway' }, 'k-test', origin, dir, {}),
       (error) => {
         assert.match(error.message, /HTTP 500/, 'status must be reported')
         assert.match(error.message, /boom: library db locked/, 'raw body must be reported')

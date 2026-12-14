@@ -154,32 +154,52 @@ try {
     const result = await api('/skills', upload)
     assert.equal(result.ok, true); assert.match(remote, /# Live check/)
   })
-  await check('route defaults to preserve existing remote skill', async () => assert.equal((await api('/skills', upload)).ok, false))
-  await check('explicit overwrite runs optimistic save', async () => assert.equal((await api('/skills', { ...upload, overwrite: true })).ok, true))
-  await check('bulk library replacement requires confirmation and removes before uploading local skills', async () => {
-    const localSkill = join(home, 'skills', 'live-replacement')
-    mkdirSync(localSkill, { recursive: true })
-    writeFileSync(join(localSkill, 'SKILL.md'), '---\nname: live-replacement\ndescription: fixture\n---\n# Replacement fixture\n')
-    const before = remoteSkills.size
-    const request = { action: 'replace-library', webKey: 'fixture-web-key', webUrl: origin }
-    assert.equal((await api('/skills', { ...request, confirm: false })).ok, false)
-    assert.equal(remoteSkills.size, before, 'missing confirmation mutated the remote fixture')
-    failRemoval = true
-    const failed = await api('/skills', { ...request, confirm: true })
-    failRemoval = false
-    assert.equal(failed.ok, false)
-    assert.match(failed.error, /尚未开始上传.*HTTP 503/)
-    assert.equal(remoteSkills.size, before)
-    assert.equal(libraryOrder.includes('create:live-replacement'), false)
-    const result = await api('/skills', { ...request, confirm: true })
+  await check('existing remote skill asks for confirmation without writing', async () => {
+    const before = [...libraryOrder]
+    const result = await api('/skills', upload)
     assert.equal(result.ok, true)
-    assert.ok(result.removed.includes('live-check'))
-    assert.ok(result.uploaded.includes('live-replacement'))
-    assert.equal(remoteSkills.has('live-check'), false)
-    assert.equal(remoteSkills.has('live-replacement'), true)
-    const removeAt = libraryOrder.indexOf('remove:live-check')
-    const createAt = libraryOrder.indexOf('create:live-replacement')
-    assert.ok(removeAt >= 0 && createAt > removeAt, 'local injection started before remote removal')
+    assert.equal(result.needsConfirmation, true)
+    assert.equal(result.name, 'live-check')
+    assert.deepEqual(libraryOrder, before)
+  })
+  await check('explicit overwrite updates the original remote skill', async () => {
+    assert.equal((await api('/skills', { ...upload, overwrite: true })).ok, true)
+    assert.equal(remoteSkills.get('live-check'), readFileSync(join(dir, 'SKILL.md'), 'utf8'))
+  })
+  await check('fresh remote library listing catches an externally added name', async () => {
+    const localSkill = join(home, 'skills', 'remote-added')
+    mkdirSync(localSkill, { recursive: true })
+    writeFileSync(join(localSkill, 'SKILL.md'), '---\nname: remote-added\ndescription: fixture\n---\n# External fixture\n')
+    remoteSkills.set('remote-added', '# external remote fixture')
+    const before = [...libraryOrder]
+    const result = await api('/skills', { action: 'push', dir: localSkill, webKey: 'fixture-web-key', webUrl: origin })
+    assert.equal(result.needsConfirmation, true)
+    assert.equal(result.name, 'remote-added')
+    assert.deepEqual(libraryOrder, before)
+    rmSync(localSkill, { recursive: true, force: true })
+  })
+  await check('overwrite false prefixes a new remote name with ds-', async () => {
+    const localSkill = join(home, 'skills', 'prefix-skill')
+    mkdirSync(localSkill, { recursive: true })
+    writeFileSync(join(localSkill, 'SKILL.md'), '---\nname: prefix-skill\ndescription: fixture\n---\n# Prefix fixture\n')
+    const result = await api('/skills', { action: 'push', dir: localSkill, overwrite: false, webKey: 'fixture-web-key', webUrl: origin })
+    assert.equal(result.ok, true)
+    assert.equal(result.name, 'ds-prefix-skill')
+    assert.equal(remoteSkills.get('ds-prefix-skill'), readFileSync(join(localSkill, 'SKILL.md'), 'utf8'))
+    assert.equal(remoteSkills.has('prefix-skill'), false)
+    rmSync(localSkill, { recursive: true, force: true })
+  })
+  await check('overwrite false rejects an existing ds- prefix without writing', async () => {
+    const localSkill = join(home, 'skills', 'prefix-conflict')
+    mkdirSync(localSkill, { recursive: true })
+    writeFileSync(join(localSkill, 'SKILL.md'), '---\nname: prefix-conflict\ndescription: fixture\n---\n# Prefix conflict\n')
+    remoteSkills.set('ds-prefix-conflict', '# existing prefixed fixture')
+    const before = [...libraryOrder]
+    const result = await api('/skills', { action: 'push', dir: localSkill, overwrite: false, webKey: 'fixture-web-key', webUrl: origin })
+    assert.equal(result.ok, false)
+    assert.match(result.error, /远端已有 ds-prefix-conflict/)
+    assert.equal(remoteSkills.get('ds-prefix-conflict'), '# existing prefixed fixture')
+    assert.deepEqual(libraryOrder, before)
     rmSync(localSkill, { recursive: true, force: true })
   })
   await check('remote removal preserves local originals and permits uploading again', async () => {
@@ -198,23 +218,17 @@ try {
     assert.equal(remoteSkills.has('live-remove'), true)
     rmSync(localSkill, { recursive: true, force: true })
   })
-  await check('bulk replacement with an empty local library leaves remote unchanged', async () => {
-    const before = [...remoteSkills]
-    const result = await api('/skills', { action: 'replace-library', confirm: true, webKey: 'fixture-web-key', webUrl: origin })
-    assert.equal(result.ok, false)
-    assert.match(result.error, /本机没有/)
-    assert.deepEqual([...remoteSkills], before)
-  })
-  await check('bulk upload failure reports partial progress and releases the write lock', async () => {
+  await check('single upload failure releases the write lock', async () => {
     const local = join(home, 'skills', 'live-failure')
     mkdirSync(local, { recursive: true })
     writeFileSync(join(local, 'SKILL.md'), '# replacement snapshot')
-    const request = { action: 'replace-library', confirm: true, webKey: 'fixture-web-key', webUrl: origin }
+    remoteSkills.set('live-failure', '# existing failure fixture')
+    const request = { action: 'push', dir: local, overwrite: true, webKey: 'fixture-web-key', webUrl: origin }
     try {
       failSave = true
       const result = await api('/skills', request)
       assert.equal(result.ok, false)
-      assert.match(result.error, /已上传 0\/1.*HTTP 503/)
+      assert.match(result.error, /\/api\/library\/skills\/save → HTTP 503/)
       failSave = false
       const retry = await api('/skills', request)
       assert.equal(retry.ok, true)

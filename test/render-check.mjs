@@ -197,13 +197,26 @@ for (const expected of ['注入到聊天', '供应商名称', '刷新目录', '�
 assert.ok(!modelsHtml.includes('喜鹊」供应商'), 'the models tab still names the fixed provider as the target')
 assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost its card')
 
-/* The skills tab exposes per-row actions and a destructive, circular replace control. */
+/* Keep the announcement region mounted before asynchronous results arrive. */
+{
+  const start = source.indexOf('function Notice(')
+  const end = source.indexOf('/* ------------------------------------------------------ connect tab */', start)
+  assert.ok(start >= 0 && end > start)
+  const Notice = runInThisContext(`(h, Note) => (${source.slice(start, end).trim()})`)(React.createElement, ({ text }) => React.createElement('span', null, text))
+  for (const notice of [null, { text: 'upload result', tone: 'ok' }]) {
+    const html = renderToStaticMarkup(React.createElement(Notice, { notice }))
+    assert.match(html, /role="status" aria-live="polite" aria-atomic="true"/)
+    if (notice) assert.ok(html.includes(notice.text))
+  }
+}
+
+/* The skills tab exposes per-row uploads; whole-library replacement is gone. */
 {
   const skillsHtml = renderTab('skills')
-  for (const expected of ['远端资源库', '本机技能', '全部下载', '刷新', 'aria-label="覆盖资源库"', 'mgc-btn-round']) {
+  for (const expected of ['远端资源库', '本机技能', '全部下载', '刷新']) {
     assert.ok(skillsHtml.includes(expected), `rendered skills tab is missing ${expected}`)
   }
-  for (const banned of ['勾给哪些 Agent', '选择本机技能', '上传本机技能到远端', 'mgc-overwrite', 'mgc-check']) {
+  for (const banned of ['勾给哪些 Agent', '选择本机技能', '上传本机技能到远端', '覆盖资源库', 'mgc-overwrite', 'mgc-check']) {
     assert.ok(!skillsHtml.includes(banned), `the skills tab still shows "${banned}"`)
   }
 }
@@ -235,10 +248,34 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
   const seen = new Map()
   seededModule.apply({ slots: { inject: (_slot, callback) => callback(), register: (registration, Component) => (seen.set(registration.name, Component), () => {}) } })
   const skillsHtml = renderToStaticMarkup(React.createElement(seen.get('settings.section'), {}))
-  for (const expected of ['已上传', '上传到资源库', '移除', '覆盖资源库']) {
+  for (const expected of ['资源库存在', '上传到资源库', '移除']) {
     assert.ok(skillsHtml.includes(expected), `seeded skills tab is missing ${expected}`)
   }
   assert.ok(!skillsHtml.includes('勾给哪些 Agent'), 'seeded skills tab still exposes agent assignment')
+  assert.equal((skillsHtml.match(/class="mgc-badge mgc-badge-ok">资源库存在/g) || []).length, 1, 'only the real matching skill gets the badge')
+}
+
+/* Run the exact UI upload handler: only a live server conflict asks yes/no. */
+{
+  const start = source.indexOf('async function uploadLocalSkill(')
+  const end = source.indexOf('function SkillsView(', start)
+  const upload = runInThisContext(`(${source.slice(start, end).trim()})`)
+  const entry = { path: '/tmp/local', name: 'demo' }
+  for (const choice of [false, true]) {
+    const calls = []
+    let prompts = 0
+    const result = await upload(entry, async (_path, body) => {
+      calls.push(body)
+      return calls.length === 1 ? { needsConfirmation: true, name: 'demo' } : { name: choice ? 'demo' : 'ds-demo' }
+    }, (message) => { prompts++; assert.match(message, /是否覆盖/); return choice })
+    assert.equal(prompts, 1)
+    assert.equal(calls[1].overwrite, choice)
+    assert.equal(result.name, choice ? 'demo' : 'ds-demo')
+  }
+  let calls = 0
+  const result = await upload(entry, async () => { calls++; return { name: 'demo' } }, () => assert.fail('new skill must not prompt'))
+  assert.equal(calls, 1)
+  assert.equal(result.name, 'demo')
 }
 
 /* The quota tab with real payloads: ProviderRows only runs on data, so seed it here —
