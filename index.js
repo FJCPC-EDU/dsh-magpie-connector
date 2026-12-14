@@ -22,6 +22,7 @@
  * The browser half reads all of this from the same-origin routes below.
  */
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -91,10 +92,39 @@ function readState() {
       providerName: text(parsed.providerName),
       quotaRefresh: readRefresh(parsed.quotaRefresh),
       memoryDigest: parsed.memoryDigest !== false,
+      skillUploads: readSkillUploads(parsed.skillUploads),
     }
   } catch {
-    return { baseUrl: '', key: '', disconnected: false, webPort: 3430, showQuota: true, quotaMode: 'remaining', providerName: '', quotaRefresh: readRefresh(null), memoryDigest: true }
+    return { baseUrl: '', key: '', disconnected: false, webPort: 3430, showQuota: true, quotaMode: 'remaining', providerName: '', quotaRefresh: readRefresh(null), memoryDigest: true, skillUploads: {} }
   }
+}
+
+function readSkillUploads(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  return Object.fromEntries(Object.entries(raw).filter(([name, row]) =>
+    SKILL_NAME.test(name) && row && typeof row === 'object' && /^[a-f0-9]{64}$/.test(row.hash) && Number.isFinite(row.uploadedAt) && typeof row.page === 'string' && /^https?:\/\//.test(row.page),
+  ).map(([name, row]) => [name, { hash: row.hash, uploadedAt: row.uploadedAt, page: row.page }]))
+}
+
+function skillContentHash(content) {
+  return createHash('sha256').update(Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8')).digest('hex')
+}
+
+function isSkillUploadedByMe(name, content, records = readState().skillUploads, page = config().webPage) {
+  const record = records?.[name]
+  return Boolean(record && page && record.page === page && (typeof content === 'string' || Buffer.isBuffer(content)) && skillContentHash(content) === record.hash)
+}
+
+function rememberSkillUpload(name, content, page) {
+  const state = readState()
+  state.skillUploads[name] = { hash: skillContentHash(content), uploadedAt: Date.now(), page }
+  writeState(state)
+}
+
+function forgetSkillUpload(name) {
+  const state = readState()
+  delete state.skillUploads[name]
+  writeState(state)
 }
 
 function writeState(next) {
@@ -937,14 +967,31 @@ async function saveLibrarySkill({ page, call }, { name, description, agents, raw
   const filePath = `/api/library/skill?name=${encodeURIComponent(name)}&file=SKILL.md`
   let current = await call(filePath, 'GET')
   const operation = current !== null || listedExisting ? 'overwrite' : 'create'
+  const owned = operation === 'create' || (typeof current?.text === 'string' && isSkillUploadedByMe(name, current.text, readState().skillUploads, page))
   if (current === null) {
     await call('/api/library/skills/create', 'POST', { name, description, agents })
     current = await call(filePath, 'GET')
   }
   if (typeof current?.text !== 'string') throw new Error('未取得远端 SKILL.md 正文，已停止保存')
   await call('/api/library/skills/save', 'POST', { name, file: 'SKILL.md', text: raw, was: current.text })
+  if (owned) rememberSkillUpload(name, raw, page)
+  else forgetSkillUpload(name)
   libraryCache = { key: '', at: 0, files: null }
   return { ok: true, name, description, page, operation, uploaded: ['SKILL.md'], skipped }
+}
+
+async function removeUploadedLibrarySkill({ page, call }, name, { keepBackup = true } = {}) {
+  if (!SKILL_NAME.test(name)) throw new Error('技能名不合法')
+  const record = readState().skillUploads[name]
+  if (!record || !page || record.page !== page) throw new Error(`${name} 没有当前资源库的本机上传记录，已停止删除`)
+  const current = await call(`/api/library/skill?name=${encodeURIComponent(name)}&file=SKILL.md`, 'GET')
+  if (typeof current?.text !== 'string' || skillContentHash(current.text) !== record.hash) {
+    throw new Error(`${name} 的远端内容与本机上传记录不一致，可能已被他人修改，已停止删除`)
+  }
+  await call('/api/library/skills/remove', 'POST', { name, ...(!keepBackup ? { noBackup: true } : {}) })
+  forgetSkillUpload(name)
+  libraryCache = { key: '', at: 0, files: null }
+  return { ok: true, name, keepBackup }
 }
 
 /** Remove only a skill installed from the remote library; never call the remote delete API. */
@@ -1872,12 +1919,15 @@ function routes(ctx) {
       if (action === 'list') {
         const { files, names } = await load()
         const locals = localSkills()
+        const uploads = readState().skillUploads
         return {
           ok: true,
           skillsDir: SKILLS_DIR,
           skills: names.map((skill) => ({
             name: skill,
             installed: installed(skill),
+            uploadedByMe: isSkillUploadedByMe(skill, files.get(`${skill}/SKILL.md`), uploads, cfg.webPage),
+            uploadedAt: uploads[skill]?.page === cfg.webPage ? uploads[skill].uploadedAt : null,
             files: [...files.keys()].filter((path) => path.startsWith(`${skill}/`)).length,
           })),
           local: locals,
@@ -1929,6 +1979,13 @@ function routes(ctx) {
           description: text(body.description),
           agents: Array.isArray(body.agents) ? body.agents : [],
         }))
+      }
+      if (action === 'remove-remote') {
+        if (body.confirm !== true) throw new Error('从资源库删除技能需要显式确认')
+        const webKey = text(body.webKey) || storedWebKey
+        if (!webKey) throw new Error('先到「连接」页配置 Magpie Web 密钥')
+        const session = await librarySession(cfg, webKey, body.webUrl || cfg.webPage)
+        return withLibraryWrite(() => removeUploadedLibrarySkill(session, text(body.name), { keepBackup: body.keepBackup !== false }))
       }
       throw new Error(`未知的技能动作：${action}`)
     }),
@@ -2164,4 +2221,4 @@ export async function apply(ctx) {
 }
 
 /** Test hook for test/self-check.mjs: the ustar reader, the folder grouping, the quota sum. */
-export const internals = { tarFiles, readLibrary, aggregateQuota, parseAmount, safeArchivePath, installSkill, uninstallPulledSkill, remoteSkillRows, remoteSkillBody, webSession, pushSkillToLibrary, walkFiles, readWebPort, pageUrlFor }
+export const internals = { tarFiles, readLibrary, aggregateQuota, parseAmount, safeArchivePath, installSkill, uninstallPulledSkill, remoteSkillRows, remoteSkillBody, webSession, pushSkillToLibrary, removeUploadedLibrarySkill, skillContentHash, isSkillUploadedByMe, readSkillUploads, walkFiles, readWebPort, pageUrlFor }

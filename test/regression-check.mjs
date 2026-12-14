@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -6,9 +7,19 @@ import { fileURLToPath } from 'node:url'
 const home = mkdtempSync(fileURLToPath(new URL('.tmp-regression-', import.meta.url)))
 process.env.DSH_HOME = home
 mkdirSync(join(home, 'magpie-connector'))
-writeFileSync(join(home, 'magpie-connector/state.json'), JSON.stringify({ baseUrl: 'http://fixture.test', key: 'fixture', memoryDigest: false, quotaRefresh: { mode: 'off' } }))
+const ownedSkillText = '# locally uploaded fixture\n'
+const ownedSkillHash = createHash('sha256').update(ownedSkillText).digest('hex')
+const libraryPage = 'http://fixture.test:3430'
+writeFileSync(join(home, 'magpie-connector/state.json'), JSON.stringify({
+  baseUrl: 'http://fixture.test', key: 'fixture', memoryDigest: false, quotaRefresh: { mode: 'off' },
+  skillUploads: {
+    'owned-skill': { hash: ownedSkillHash, uploadedAt: 1765750000000, page: libraryPage },
+    'changed-skill': { hash: createHash('sha256').update('# previous upload').digest('hex'), uploadedAt: 1765750000001, page: libraryPage },
+    'no-backup': { hash: ownedSkillHash, uploadedAt: 1765750000002, page: libraryPage },
+  },
+}))
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(manifest.version, '0.10.0')
+assert.equal(manifest.version, '0.10.1')
 assert.equal(manifest.engines.dsh, '>=0.2.3')
 const { apply, internals: i } = await import('../index.js')
 const failures = []
@@ -79,6 +90,51 @@ try {
     assert.equal(row.remaining, null)
     assert.equal(row.used, null)
     assert.equal(row.remainingAmount, null)
+  })
+  await check('skill source classification requires matching content and library origin', () => {
+    const records = {
+      'owned-skill': { hash: ownedSkillHash, uploadedAt: 1765750000000, page: libraryPage },
+      'changed-skill': { hash: ownedSkillHash, uploadedAt: 1765750000001, page: libraryPage },
+      legacy: { hash: ownedSkillHash, uploadedAt: 1765750000002 },
+    }
+    assert.equal(i.isSkillUploadedByMe('owned-skill', ownedSkillText, records), true)
+    assert.equal(i.isSkillUploadedByMe('changed-skill', '# edited remotely', records), false)
+    assert.equal(i.isSkillUploadedByMe('library-default', ownedSkillText, records), false)
+    assert.equal(i.isSkillUploadedByMe('owned-skill', undefined, records), false)
+    assert.equal(i.isSkillUploadedByMe('owned-skill', ownedSkillText, records, 'http://fixture.test:3431'), false)
+    assert.equal(i.isSkillUploadedByMe('legacy', ownedSkillText, records), false)
+    assert.deepEqual(Object.keys(i.readSkillUploads(records)), ['owned-skill', 'changed-skill'])
+  })
+  await check('remote removal rechecks the uploaded content hash and honors backup choice', async () => {
+    const calls = []
+    const session = { page: libraryPage, call: async (...args) => {
+      calls.push(args)
+      if (args[1] === 'GET') return { text: ownedSkillText }
+      return { ok: true }
+    } }
+    const result = await i.removeUploadedLibrarySkill(session, 'owned-skill')
+    assert.equal(result.ok, true)
+    assert.equal(result.keepBackup, true)
+    assert.deepEqual(calls[1], ['/api/library/skills/remove', 'POST', { name: 'owned-skill' }])
+    assert.equal(JSON.parse(readFileSync(join(home, 'magpie-connector/state.json'), 'utf8')).skillUploads['owned-skill'], undefined)
+
+    const blockedCalls = []
+    await assert.rejects(() => i.removeUploadedLibrarySkill({ page: libraryPage, call: async (...args) => {
+      blockedCalls.push(args)
+      return { text: '# changed after upload' }
+    } }, 'changed-skill'), /内容与本机上传记录不一致/)
+    assert.equal(blockedCalls.length, 1, 'hash mismatch must stop before remote deletion')
+    await assert.rejects(() => i.removeUploadedLibrarySkill({ page: 'http://fixture.test:3431', call: () => assert.fail('other origin must not be contacted') }, 'no-backup'), /当前资源库的本机上传记录/)
+    await assert.rejects(() => i.removeUploadedLibrarySkill({ page: libraryPage, call: () => assert.fail('unrecorded skill must not be contacted') }, 'library-default'), /当前资源库的本机上传记录/)
+    const failure = new Error('HTTP 409 {"error":"fixture failure"}')
+    await assert.rejects(() => i.removeUploadedLibrarySkill({ page: libraryPage, call: async (_path, method) => {
+      if (method === 'GET') return { text: ownedSkillText }
+      throw failure
+    } }, 'no-backup'), (error) => error === failure)
+    assert.ok(JSON.parse(readFileSync(join(home, 'magpie-connector/state.json'), 'utf8')).skillUploads['no-backup'], 'failed deletion retains provenance')
+    calls.length = 0
+    await i.removeUploadedLibrarySkill(session, 'no-backup', { keepBackup: false })
+    assert.deepEqual(calls[1], ['/api/library/skills/remove', 'POST', { name: 'no-backup', noBackup: true }])
   })
   await check('tar link entries are not regular files', () => {
     const b = Buffer.alloc(1024)

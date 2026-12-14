@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Magpie connector",
-    "description": "Connects a remote magpie gateway: provider quotas, model injection, artifacts, skill download and local removal, automatic create-or-overwrite upload, memory and MCP servers.",
+    "description": "Connects a remote magpie gateway: quotas, model injection, artifacts, skill download, upload, local removal and confirmed library deletion for verified local uploads, memory and MCP.",
     "detail": "docs/DETAIL.md"
   }
 }

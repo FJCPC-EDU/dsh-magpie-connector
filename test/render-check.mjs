@@ -229,7 +229,7 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
   const marker = 'const [data, setData] = useState(null)'
   assert.ok(view.includes(marker), 'SkillsView state moved; update render-check')
   const seeded = {
-    skills: [{ name: 'uploaded-skill', files: 1 }, { name: 'remote-only', files: 2 }, { name: 'local-conflict', files: 1 }],
+    skills: [{ name: 'uploaded-skill', uploadedByMe: true, files: 1 }, { name: 'remote-only', uploadedByMe: false, files: 2 }, { name: 'local-conflict', uploadedByMe: false, files: 1 }],
     skillsDir: '/tmp/skills',
     local: [
       { dir: 'different-directory', name: 'uploaded-skill', path: '/tmp/skills/different-directory', files: 1, pulled: true },
@@ -249,7 +249,7 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
   const seen = new Map()
   seededModule.apply({ slots: { inject: (_slot, callback) => callback(), register: (registration, Component) => (seen.set(registration.name, Component), () => {}) } })
   const skillsHtml = renderToStaticMarkup(React.createElement(seen.get('settings.section'), {}))
-  for (const expected of ['资源库存在', '覆盖上传', '>上传</button>', '无本机副本', '同名自动覆盖']) {
+  for (const expected of ['资源库存在', '覆盖上传', '>上传</button>', '无本机副本', '同名自动覆盖', '从资源库删除', '本机上传']) {
     assert.ok(skillsHtml.includes(expected), `seeded skills tab is missing ${expected}`)
   }
   assert.ok(!skillsHtml.includes('勾给哪些 Agent'), 'seeded skills tab still exposes agent assignment')
@@ -257,6 +257,7 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
   assert.match(skillsHtml, /aria-label="移除「uploaded-skill」的本机副本"[^>]*><svg[^>]*aria-hidden="true"/)
   assert.match(skillsHtml, /disabled=""[^>]*aria-label="「remote-only」无可移除的本机副本"/)
   assert.match(skillsHtml, /disabled=""[^>]*aria-label="「local-conflict」无可移除的本机副本"/)
+  assert.equal((skillsHtml.match(/>从资源库删除<\/button>/g) || []).length, 1, 'only the content-hash-matched local upload offers remote deletion')
   const localHtml = skillsHtml.slice(skillsHtml.indexOf('本机技能'))
   assert.ok(!localHtml.includes('mgc-icon-btn') && !localHtml.includes('>移除</button>'), 'local rows must only offer upload')
   for (const gone of ['ds- 前缀', '询问覆盖', '只删远端副本']) assert.ok(!skillsHtml.includes(gone))
@@ -295,11 +296,11 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
     return SkillsView
   }`)
   const seeded = {
-    skills: [{ name: 'paired', files: 1 }, { name: 'remote-only', files: 1 }, { name: 'local-conflict', files: 1 }],
+    skills: [{ name: 'paired', uploadedByMe: true, files: 1 }, { name: 'remote-only', uploadedByMe: false, files: 1 }, { name: 'local-conflict', uploadedByMe: false, files: 1 }],
     local: [{ name: 'paired', dir: 'alias-dir', path: '/fixture/alias-dir', pulled: true, files: 1 }, { name: 'local-conflict', dir: 'local-conflict', path: '/fixture/local-conflict', pulled: false, files: 1 }, { name: 'new', dir: 'new', path: '/fixture/new', files: 1 }],
   }
   function harness(request, busy = false) {
-    const state = [structuredClone(seeded), null, busy, '']
+    const state = [structuredClone(seeded), null, null, true, busy, '']
     const notices = []
     let cursor = 0
     const View = makeView(
@@ -316,8 +317,9 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
     return [...(predicate(tree) ? [tree] : []), ...tree.children.flatMap((child) => nodes(child, predicate))]
   }
   const row = (tree, key) => nodes(tree, (node) => node.props.key === key)[0]
-  const trash = (tree, name) => row(tree, 'r:' + name).children.at(-1).children.at(-1)
+  const trash = (tree, name) => row(tree, 'r:' + name).children.at(-1).children.find((node) => node.type === 'button' && node.props['aria-label'])
   const upload = (tree, name) => row(tree, 'l:' + name).children.at(-1).children[0]
+  const remoteDelete = (tree, name) => row(tree, 'r:' + name).children.at(-1).children.find((node) => node.children.includes('从资源库删除'))
 
   let calls = []
   const ui = harness(async (path, body) => {
@@ -348,6 +350,58 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
   assert.equal(trash(ui.render(), 'paired').props.disabled, true, 'refresh removes local copy state')
   assert.equal(row(ui.render(), 'l:alias-dir'), undefined)
 
+  calls = []
+  const remoteUI = harness(async (_path, body) => {
+    calls.push(body)
+    if (body.action === 'remove-remote') return { ok: true }
+    return body.action === 'list' ? seeded : { local: seeded.local }
+  })
+  window.confirm = () => assert.fail('remote removal must use the in-panel second confirmation')
+  tree = remoteUI.render()
+  assert.equal(remoteDelete(tree, 'paired').type, 'Btn')
+  assert.equal(remoteDelete(tree, 'remote-only'), undefined, 'library-owned skill has no remote-delete button')
+  remoteDelete(tree, 'paired').props.onClick()
+  tree = remoteUI.render()
+  const confirmation = nodes(tree, (node) => node.type === 'Btn' && node.children.includes('确认删除'))[0]
+  assert.ok(confirmation, 'remote deletion requires an explicit confirmation panel')
+  await confirmation.props.onClick()
+  assert.deepEqual(calls, [
+    { action: 'remove-remote', name: 'paired', confirm: true, keepBackup: true },
+    { action: 'list', fresh: true },
+    { action: 'locals' },
+  ], 'confirmed removal preserves backup by default and refreshes both lists')
+  assert.deepEqual(remoteUI.notices, [['paired：已从资源库删除，并移入备份。', 'ok']])
+
+  calls = []
+  const noBackupUI = harness(async (_path, body) => {
+    calls.push(body)
+    return body.action === 'list' ? seeded : { local: seeded.local }
+  })
+  tree = noBackupUI.render()
+  remoteDelete(tree, 'paired').props.onClick()
+  tree = noBackupUI.render()
+  nodes(tree, (node) => node.type === 'input' && node.props.type === 'checkbox')[0].props.onChange({ target: { checked: false } })
+  tree = noBackupUI.render()
+  await nodes(tree, (node) => node.type === 'Btn' && node.children.includes('确认删除'))[0].props.onClick()
+  assert.deepEqual(calls, [
+    { action: 'remove-remote', name: 'paired', confirm: true, keepBackup: false },
+    { action: 'list', fresh: true },
+    { action: 'locals' },
+  ], 'unchecking backup is carried only after explicit confirmation')
+
+  calls = []
+  const failedRemote = harness(async (_path, body) => {
+    calls.push(body)
+    if (body.action === 'remove-remote') throw new Error('HTTP 409 {"error":"remote body changed"}')
+    return body.action === 'list' ? seeded : { local: seeded.local }
+  })
+  tree = failedRemote.render()
+  remoteDelete(tree, 'paired').props.onClick()
+  tree = failedRemote.render()
+  await nodes(tree, (node) => node.type === 'Btn' && node.children.includes('确认删除'))[0].props.onClick()
+  assert.deepEqual(failedRemote.notices, [['HTTP 409 {"error":"remote body changed"}', 'err']], 'remote failure surfaces status and response body verbatim')
+  assert.equal(failedRemote.state[4], false, 'remote failure releases busy state')
+
   const busyUI = harness(async () => assert.fail('busy UI must not request'), true)
   window.confirm = () => assert.fail('busy UI must not confirm')
   tree = busyUI.render()
@@ -367,7 +421,7 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
     assert.equal(calls.length, 3, 'upload refreshes both lists once')
     assert.deepEqual(uploader.notices, [[`paired：${operation === 'create' ? '已新建上传' : '已覆盖上传'} SKILL.md；1 个附加文件未上传。`, 'ok']])
   }
-  for (const action of ['push', 'remove']) {
+  for (const action of ['push', 'remove', 'remove-remote']) {
     const failure = 'upstream literal error: permission=denied (原文)'
     const failed = harness(async (_path, body) => {
       if (body.action === action) throw new Error(failure)
@@ -375,9 +429,14 @@ assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost it
     })
     window.confirm = () => true
     tree = failed.render()
-    await (action === 'push' ? upload(tree, 'alias-dir') : trash(tree, 'paired')).props.onClick()
+      if (action === 'push') await upload(tree, 'alias-dir').props.onClick()
+      else if (action === 'remove-remote') {
+        remoteDelete(tree, 'paired').props.onClick()
+        tree = failed.render()
+        await nodes(tree, (node) => node.type === 'Btn' && node.children.includes('确认删除'))[0].props.onClick()
+      } else await trash(tree, 'paired').props.onClick()
     assert.deepEqual(failed.notices, [[failure, 'err']], `${action} must surface the original error`)
-    assert.equal(failed.state[2], false, 'failure must release busy state')
+    assert.equal(failed.state[4], false, 'failure must release busy state')
     assert.equal(trash(failed.render(), 'paired').props.disabled, false, 'failed removal keeps local row')
   }
   console.log('skills interaction ok: name matching, trailing trash, cancel/confirm, local refresh, busy/no-copy guards, create/overwrite, raw errors')

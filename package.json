@@ -1,6 +1,6 @@
 {
   "name": "dsh-magpie-connector",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "engines": {
     "dsh": ">=0.2.3"
   },

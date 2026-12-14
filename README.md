@@ -14,7 +14,7 @@ magpie 只接通它自己那台电脑上的 agent，所以这个插件不装着 
 | --- | --- | --- |
 | 模型目录 + 注入到聊天 | `GET /v1/models`、写 DSH 的 `llm-pi-ai` 供应商行 | 模型 |
 | 供应商额度 | `GET /v1/magpie/quotas/cards` | 额度 / 侧边栏额度条 |
-| 资源库技能（读/下载/上传） | `GET /v1/magpie/skills.tar.gz`、`POST /api/library/skills/create|save` | 技能 |
+| 资源库技能（读/下载/上传/删除） | `GET /v1/magpie/skills.tar.gz`、`POST /api/library/skills/create|save|remove` | 技能 |
 | Artifact 页面 | `POST /mcp/magpie/hub/dsh`（`publish_artifact` 等） | Artifact |
 | Library 里的 MCP 服务器与工具 | `GET /v1/magpie/mcp`、hub 的 on-demand 工具 | MCP |
 | 共享记忆 | `/mcp/magpie/memory` | 记忆 |
@@ -41,7 +41,7 @@ agent 按下面几步做即可（都是普通 shell 命令，不需要手动改�
    ```
    离线或要走预构建包时，改用 Release 里的 tarball：
    ```
-   dsh plugin add https://github.com/FJCPC-EDU/dsh-magpie-connector/releases/download/v0.10.0/dsh-magpie-connector-0.10.0.tgz
+   dsh plugin add https://github.com/FJCPC-EDU/dsh-magpie-connector/releases/download/v0.10.1/dsh-magpie-connector-0.10.1.tgz
    ```
 3. 重启 DSH（桌面版退出再打开；CLI 重启进程），让它加载 `cordis.patch.yml` 里的补丁。
 4. 打开「设置 → Magpie连接器 → 连接」，填 magpie 网关地址（例：`http://magpie.local:3425`）和网关密钥，点「保存并连接」。连接成功后右上角会显示网关版本与服务器数量。
@@ -65,7 +65,7 @@ agent 按下面几步做即可（都是普通 shell 命令，不需要手动改�
 ![模型页](assets/screenshot-4.png)
 
 - **模型**：读到网关目录后可以按供应商批量操作 ——「一键移除」把该供应商里已注入的模型条目全部拿掉，「一键更新」按网关当前目录整份重建（一次原子写入，不出现半成品配置）。执行前会二次确认，执行后回报移除/注入数量与失败项。
-- **技能**：远端资源库可预览、下载；本机技能行末可上传。上传时自动判断资源库是否已有同名技能：已存在则用乐观锁覆盖，不存在则新建；只上传 `SKILL.md`，附属文件会列出但跳过。远端行末删除图标只移除本机已下载副本，不会删除资源库条目。
+- **技能**：远端资源库可预览、下载；本机技能行末可上传。上传时自动判断资源库是否已有同名技能：已存在则用乐观锁覆盖，不存在则新建；只上传 `SKILL.md`，附属文件会列出但跳过。远端条目的垃圾桶只移除本机已下载副本。对本机上传且远端正文哈希仍匹配的条目，另显示「从资源库删除」；需二次确认，默认移入备份，可取消备份。来源由本机上传记录中的 SHA-256 判断，正文变化、缺记录或资源库自带技能均不开放该按钮。
 - **记忆**：搜 magpie 共享记忆，可把摘要作为一条动态上下文放进提示词。
 
 ![技能页](assets/screenshot-5.png)

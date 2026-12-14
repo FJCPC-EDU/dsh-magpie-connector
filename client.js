@@ -1049,6 +1049,8 @@ window.__ModuleLoader__.load({
     function SkillsView({ onNotice }) {
       const [data, setData] = useState(null)
       const [detail, setDetail] = useState(null)
+      const [removePrompt, setRemovePrompt] = useState(null)
+      const [keepBackup, setKeepBackup] = useState(true)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
 
@@ -1120,6 +1122,21 @@ window.__ModuleLoader__.load({
         return act({ action: 'remove', name, confirm: true }, `已从本机移除「${name}」，远端资源库已保留。`)
       }
 
+      const requestRemoteRemove = (item) => {
+        if (busy || !item.uploadedByMe) return
+        setKeepBackup(true)
+        setRemovePrompt(item)
+      }
+
+      const confirmRemoteRemove = async () => {
+        if (busy || !removePrompt?.uploadedByMe) return
+        const result = await act(
+          { action: 'remove-remote', name: removePrompt.name, confirm: true, keepBackup },
+          `${removePrompt.name}：已从资源库删除${keepBackup ? '，并移入备份' : '，且未保留备份'}。`,
+        )
+        if (result) setRemovePrompt(null)
+      }
+
       const downloadAll = async () => {
         setBusy(true)
         try {
@@ -1155,7 +1172,7 @@ window.__ModuleLoader__.load({
                   h(
                     'div',
                     { className: 'mgc-item-main' },
-                    h('div', { className: 'mgc-item-name' }, item.name),
+                    h('div', { className: 'mgc-item-name' }, item.name, item.uploadedByMe ? h(Badge, { text: '本机上传', tone: 'ok' }) : null),
                     h('div', { className: 'mgc-item-id' }, `远端 ${item.files} 个文件${local ? ` · 本机已有${local.pulled ? '（资源库）' : ''}` : ' · 无本机副本'}`),
                   ),
                   h(
@@ -1181,6 +1198,12 @@ window.__ModuleLoader__.load({
                       'aria-label': local?.pulled ? `移除「${item.name}」的本机副本` : `「${item.name}」无可移除的本机副本`,
                       onClick: () => removeLocal(item.name),
                     }, h(IconTrash)),
+                    item.uploadedByMe ? h(Btn, {
+                      size: 'sm',
+                      variant: 'danger',
+                      disabled: busy,
+                      onClick: () => requestRemoteRemove(item),
+                    }, '从资源库删除') : null,
                   ),
                 )
               }),
@@ -1226,6 +1249,19 @@ window.__ModuleLoader__.load({
         { className: 'mgc-wrap' },
         remoteCard,
         localCard,
+        removePrompt ? h(Card, {
+          title: `从资源库删除「${removePrompt.name}」`,
+          subtitle: '仅对本机上传记录且内容指纹仍匹配的技能开放。',
+        },
+        h(Note, { text: '删除前会再次核对远端 SKILL.md。默认移入 Magpie 备份；取消勾选后将永久删除且不留备份。' }),
+        h('label', { className: 'mgc-row' },
+          h('input', { type: 'checkbox', checked: keepBackup, onChange: (event) => setKeepBackup(event.target.checked) }),
+          '保留备份',
+        ),
+        h('div', { className: 'mgc-row' },
+          h(Btn, { size: 'sm', onClick: () => setRemovePrompt(null), disabled: busy }, '取消'),
+          h(Btn, { size: 'sm', variant: 'danger', onClick: confirmRemoteRemove, disabled: busy }, busy ? '删除中…' : '确认删除'),
+        )) : null,
         detail ? h(Card, { title: detail.name + ' / SKILL.md', actions: h(Btn, { size: 'sm', onClick: () => setDetail(null) }, '收起') }, h(Pre, { text: detail.text })) : null,
       )
     }
