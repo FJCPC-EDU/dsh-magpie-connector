@@ -51,6 +51,17 @@ const libraryOrder = []
 const libraryCalls = []
 let remoteRemoveCalls = 0
 let failSave = false
+let healthGate = null
+function holdHealth() {
+  let entered, release
+  const started = new Promise((resolve) => { entered = resolve })
+  const wait = new Promise((resolve) => { release = resolve })
+  healthGate = { entered, wait }
+  return { started: () => Promise.race([started, new Promise((_, reject) => {
+    const timeout = setTimeout(() => reject(new Error('health probe did not arrive')), 10000)
+    timeout.unref()
+  })]), release: () => { healthGate = null; release() } }
+}
 function tarGz(entries) {
   const blocks = []
   for (const [path, content] of entries) {
@@ -95,7 +106,11 @@ const server = createServer(async (req, res) => {
   }
   if (req.headers.authorization !== `Bearer ${FIXTURE_API_KEY}`) return send({ error: 'bad key' }, 401)
   if (url.pathname.startsWith('/mcp/')) { res.writeHead(200, { 'mcp-session-id': 'fixture' }); return res.end() }
-  if (url.pathname === '/api/hello' || url.pathname === '/api/version') return send({ version: 'fixture' })
+  if (url.pathname === '/api/hello' || url.pathname === '/api/version') {
+    const gate = healthGate
+    if (gate && url.pathname === '/api/hello') { gate.entered(); await gate.wait }
+    return send({ version: 'fixture' })
+  }
   if (url.pathname === '/v1/magpie/limit') return send({ key: 'fixture', full: true })
   if (url.pathname === '/v1/magpie/mcp') return send({ servers: [] })
   if (url.pathname === '/v1/models') {
@@ -133,6 +148,33 @@ try {
     const result = await api('/connect', { baseUrl: origin, key: FIXTURE_API_KEY })
     assert.equal(result.ok, true); assert.equal(result.health.ok, true)
   })
+  await check('real pending connect preserves concurrent UI edits', async () => {
+    const gate = holdHealth()
+    const connecting = api('/connect', { baseUrl: origin })
+    try {
+      await gate.started()
+      assert.equal((await api('/ui', { providerName: 'during-health', showQuota: false })).ok, true)
+    } finally { gate.release() }
+    assert.equal((await connecting).ok, true)
+    const state = await api('/state')
+    assert.equal(state.providerName, 'during-health')
+    assert.equal(state.showQuota, false)
+  })
+  await check('real disconnect waits for pending connect and remains disconnected', async () => {
+    const gate = holdHealth()
+    const connecting = api('/connect', { baseUrl: origin })
+    let disconnecting
+    try {
+      await gate.started()
+      disconnecting = api('/disconnect', {})
+      const settled = await Promise.race([disconnecting.then(() => true), new Promise((resolve) => setTimeout(() => resolve(false), 150))])
+      assert.equal(settled, false, 'disconnect must wait behind connect')
+    } finally { gate.release() }
+    assert.equal((await connecting).ok, true)
+    assert.equal((await disconnecting).ok, true)
+    assert.equal((await api('/state')).configured, false)
+    assert.equal((await api('/connect', { baseUrl: origin })).ok, true)
+  })
   await check('credential is masked and absent from persisted state', async () => {
     const state = await api('/state')
     const persisted = readFileSync(join(home, 'magpie-connector', 'state.json'), 'utf8')
@@ -150,11 +192,12 @@ try {
     libraryCalls.length = 0
     const result = await api('/skills', upload)
     assert.equal(result.ok, true); assert.equal(result.operation, 'create')
-    const get = libraryCalls.find((call) => call.method === 'GET' && call.path === '/api/library/skill')
     const createIndex = libraryCalls.findIndex((call) => call.path.endsWith('/create'))
-    const getIndex = libraryCalls.findIndex((call) => call.method === 'GET' && call.path === '/api/library/skill')
+    const probeIndex = libraryCalls.findIndex((call) => call.method === 'GET' && call.path === '/api/library/skill')
+    const getIndex = libraryCalls.findIndex((call, index) => index > createIndex && call.method === 'GET' && call.path === '/api/library/skill')
     const saveIndex = libraryCalls.findIndex((call) => call.path.endsWith('/save'))
-    assert.ok(createIndex >= 0 && createIndex < getIndex && getIndex < saveIndex)
+    assert.ok(probeIndex >= 0 && probeIndex < createIndex && createIndex < getIndex && getIndex < saveIndex)
+    const get = libraryCalls[getIndex]
     assert.equal(get.name, 'live-check'); assert.equal(get.file, 'SKILL.md')
     assert.equal(libraryCalls[saveIndex].was, '# created')
     assert.equal(libraryCalls[saveIndex].text, readFileSync(join(dir, 'SKILL.md'), 'utf8'))

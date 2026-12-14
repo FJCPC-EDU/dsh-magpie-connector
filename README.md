@@ -41,7 +41,7 @@ agent 按下面几步做即可（都是普通 shell 命令，不需要手动改�
    ```
    离线或要走预构建包时，改用 Release 里的 tarball：
    ```
-   dsh plugin add https://github.com/FJCPC-EDU/dsh-magpie-connector/releases/download/v0.10.1/dsh-magpie-connector-0.10.1.tgz
+   dsh plugin add https://github.com/FJCPC-EDU/dsh-magpie-connector/releases/download/v0.10.2/dsh-magpie-connector-0.10.2.tgz
    ```
 3. 重启 DSH（桌面版退出再打开；CLI 重启进程），让它加载 `cordis.patch.yml` 里的补丁。
 4. 打开「设置 → Magpie连接器 → 连接」，填 magpie 网关地址（例：`http://magpie.local:3425`）和网关密钥，点「保存并连接」。连接成功后右上角会显示网关版本与服务器数量。

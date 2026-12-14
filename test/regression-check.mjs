@@ -19,7 +19,7 @@ writeFileSync(join(home, 'magpie-connector/state.json'), JSON.stringify({
   },
 }))
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(manifest.version, '0.10.1')
+assert.equal(manifest.version, '0.10.2')
 assert.equal(manifest.engines.dsh, '>=0.2.3')
 const { apply, internals: i } = await import('../index.js')
 const failures = []
@@ -223,6 +223,55 @@ try {
     const answer = await call('/connect', { baseUrl: 'http://fixture.test:3425', key: 'gateway', webPort: 70000 })
     assert.equal(answer.ok, false)
     assert.match(answer.error, /管理端口/)
+  })
+  await check('connect preserves UI edits made while health is pending', async () => {
+    let entered
+    let release
+    const started = new Promise((resolve) => { entered = resolve })
+    const gate = new Promise((resolve) => { release = resolve })
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/api/hello')) { entered(); await gate }
+      if (String(url).includes(':3999')) throw new Error('icons offline')
+      return Response.json({ data: [], version: 'fixture' })
+    }
+    const pending = call('/connect', { baseUrl: 'http://fixture.test:3425', key: 'gateway' })
+    await started
+    try {
+      assert.equal((await call('/ui', { providerName: 'during-health', showQuota: false })).ok, true)
+    } finally { release() }
+    assert.equal((await pending).ok, true)
+    const state = JSON.parse(readFileSync(join(home, 'magpie-connector/state.json'), 'utf8'))
+    assert.equal(state.providerName, 'during-health')
+    assert.equal(state.showQuota, false)
+  })
+  await check('disconnect ordered after a pending connect stays disconnected', async () => {
+    let entered
+    let release
+    const started = new Promise((resolve) => { entered = resolve })
+    const gate = new Promise((resolve) => { release = resolve })
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/api/hello')) { entered(); await gate }
+      if (String(url).includes(':3999')) throw new Error('icons offline')
+      return Response.json({ data: [], version: 'fixture' })
+    }
+    const connecting = call('/connect', { baseUrl: 'http://fixture.test:3425', key: 'gateway' })
+    await started
+    const disconnecting = call('/disconnect', {})
+    // Let the second handler enter before completing the first health probe.
+    await new Promise((resolve) => setImmediate(resolve))
+    release()
+    const answers = await Promise.all([connecting, disconnecting])
+    assert.ok(answers.every((answer) => answer.ok))
+    assert.equal(JSON.parse(readFileSync(join(home, 'magpie-connector/state.json'), 'utf8')).disconnected, true)
+  })
+  await check('failed connection does not poison subsequent connection writes', async () => {
+    globalThis.fetch = async () => { throw new Error('fixture offline') }
+    assert.equal((await call('/connect', { baseUrl: 'http://fixture.test:3425', key: 'gateway' })).ok, false)
+    globalThis.fetch = async (url) => {
+      if (String(url).includes(':3999')) throw new Error('icons offline')
+      return Response.json({ data: [], version: 'fixture' })
+    }
+    assert.equal((await call('/connect', { baseUrl: 'http://fixture.test:3425', key: 'gateway' })).ok, true)
   })
   await check('icon pull and skill push reuse the stored web key', async () => {
     globalThis.fetch = async () => { throw new Error('network down') }

@@ -227,6 +227,15 @@ const memorySessions = new Map()
 const listeners = new Set()
 let connectionEpoch = 0
 let digestEpoch = 0
+/* Serialize connection intent, including async credential writes. A later disconnect
+ * must stay last even when an earlier health probe finishes after it. Recover the
+ * queue after errors so one unreachable gateway cannot block future operations. */
+let connectionWrites = Promise.resolve()
+function withConnectionWrite(operation) {
+  const result = connectionWrites.then(operation)
+  connectionWrites = result.catch(() => {})
+  return result
+}
 function changed() {
   connectionEpoch += 1
   digestEpoch += 1
@@ -1569,7 +1578,7 @@ function routes(ctx) {
       }
     }),
 
-    jsonRoute(`${BASE}/connect`, async ({ body }) => {
+    jsonRoute(`${BASE}/connect`, ({ body }) => withConnectionWrite(async () => {
       if (body.key !== undefined && body.key !== null && typeof body.key !== 'string') throw new Error('网关密钥必须是文本')
       if (body.webKey !== undefined && body.webKey !== null && typeof body.webKey !== 'string') throw new Error('Web 密钥必须是文本')
       if (body.webPort !== undefined && body.webPort !== null && body.webPort !== '') {
@@ -1597,15 +1606,17 @@ function routes(ctx) {
         await ctx.credentials.set(WEB_CREDENTIAL, webKey)
         storedWebKey = webKey
       }
-      writeState(next)
+      // Health/credentials yield to UI and library writes; only commit connection
+      // fields into the latest state, not the pre-probe snapshot.
+      writeState({ ...readState(), baseUrl: next.baseUrl, webPort: next.webPort, disconnected: false })
       changed()
       const cfg = config()
       /* 保存即自动取一次图标；取不到就安静降级，不拦连接。 */
       const icons = await autoPullIcons(cfg, true)
       return { ok: true, baseUrl: next.baseUrl, webPort: next.webPort, webPage: cfg.webPage, hubAgent: HUB_AGENT, keyPreview: maskKey(cfg.key), webKeyPreview: maskKey(storedWebKey), icons, health: report }
-    }),
+    })),
 
-    jsonRoute(`${BASE}/disconnect`, async () => {
+    jsonRoute(`${BASE}/disconnect`, () => withConnectionWrite(async () => {
       const previous = readState()
       writeState({ ...previous, disconnected: true })
       sessions.clear()
@@ -1613,7 +1624,7 @@ function routes(ctx) {
       digestCache.text = ''
       changed()
       return { ok: true }
-    }),
+    })),
 
     jsonRoute(`${BASE}/ui`, async ({ body }) => {
       const previous = readState()
