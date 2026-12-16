@@ -11,7 +11,7 @@ const ownedSkillText = '# locally uploaded fixture\n'
 const ownedSkillHash = createHash('sha256').update(ownedSkillText).digest('hex')
 const libraryPage = 'http://fixture.test:3430'
 writeFileSync(join(home, 'magpie-connector/state.json'), JSON.stringify({
-  baseUrl: 'http://fixture.test', key: 'fixture', memoryDigest: false, quotaRefresh: { mode: 'off' },
+  baseUrl: 'http://fixture.test', key: 'fixture', memoryDigest: false, quotaRefresh: { mode: 'off' }, defaultModel: 'backup',
   skillUploads: {
     'owned-skill': { hash: ownedSkillHash, uploadedAt: 1765750000000, page: libraryPage },
     'changed-skill': { hash: createHash('sha256').update('# previous upload').digest('hex'), uploadedAt: 1765750000001, page: libraryPage },
@@ -30,9 +30,17 @@ const check = async (name, fn) => {
 const originalFetch = globalThis.fetch
 const routes = []
 let providers = { magpie: { models: [{ id: 'fixed' }] }, audit: { models: [{ id: 'old' }, { id: 'gone' }] } }
+let selectedModel = 'audit/gone'
 const editor = {
-  configuration: () => [{ entry: { patchId: 'llm-pi-ai' }, override: { providers } }],
-  async edit(entry, change) { const next = change({ providers }, {}); providers = next.providers || providers },
+  configuration: () => [
+    { entry: { patchId: 'llm-pi-ai' }, override: { providers } },
+    { entry: { patchId: 'agent-default-model' }, override: { model: selectedModel } },
+  ],
+  async edit(entry, change) {
+    const next = change(entry.patchId === 'agent-default-model' ? { model: selectedModel } : { providers }, {})
+    if (entry.patchId === 'agent-default-model') selectedModel = next.model || selectedModel
+    else providers = next.providers || providers
+  },
 }
 let cleanup
 let migratedKey = ''
@@ -155,6 +163,13 @@ try {
   await check('model list includes ids no longer advertised', async () => {
     const answer = await call('/models', { provider: 'audit' })
     assert.deepEqual(answer.target.ids, ['old', 'gone'])
+  })
+  await check('automatic model sync replaces catalogue and falls back when current default disappears', async () => {
+    globalThis.fetch = async () => Response.json({ data: [{ id: 'new' }, { id: 'backup' }] })
+    const result = await i.syncInjectedModels({ get: () => editor }, 'audit')
+    assert.deepEqual(providers.audit.models.map((model) => model.id), ['new', 'backup'])
+    assert.equal(selectedModel, 'audit/backup')
+    assert.deepEqual(result.removed, ['old', 'gone'])
   })
   await check('malformed JSON is not treated as a default action', async () => {
     const answer = await call('/ui', {}, 'POST', '{broken')

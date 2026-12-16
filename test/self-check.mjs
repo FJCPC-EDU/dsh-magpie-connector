@@ -12,7 +12,11 @@ import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import assert from 'node:assert/strict'
 
-const { tarFiles, readLibrary, aggregateQuota, parseAmount, safeArchivePath, installSkill, uninstallPulledSkill, pushSkillToLibrary, walkFiles } = await import('../index.js').then((module) => module.internals)
+const { tarFiles, readLibrary, aggregateQuota, parseAmount, safeArchivePath, installSkill, uninstallPulledSkill, pushSkillToLibrary, walkFiles, readModelRefresh } = await import('../index.js').then((module) => module.internals)
+
+assert.deepEqual(readModelRefresh({ enabled: true, minutes: 10.4 }), { enabled: true, minutes: 10 })
+assert.deepEqual(readModelRefresh({ enabled: true, minutes: 0 }), { enabled: true, minutes: 1 })
+assert.deepEqual(readModelRefresh({ enabled: false, minutes: 5000 }), { enabled: false, minutes: 1440 })
 
 // Archive entries are untrusted: reject traversal, absolute, Windows, and empty path segments.
 assert.equal(safeArchivePath('alpha/SKILL.md'), true)

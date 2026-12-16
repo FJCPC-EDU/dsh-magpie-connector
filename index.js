@@ -73,6 +73,11 @@ function readRefresh(raw) {
   return { mode, minutes, time }
 }
 
+function readModelRefresh(raw) {
+  const minutes = Number(raw?.minutes)
+  return { enabled: raw?.enabled === true, minutes: Number.isFinite(minutes) ? Math.min(1440, Math.max(1, Math.round(minutes))) : 30 }
+}
+
 /** The magpie Web UI port; 3430 is magpie's own default. */
 function readWebPort(raw) {
   const value = Number(raw)
@@ -90,12 +95,14 @@ function readState() {
       showQuota: parsed.showQuota !== false,
       quotaMode: parsed.quotaMode === 'used' ? 'used' : 'remaining',
       providerName: text(parsed.providerName),
+      modelRefresh: readModelRefresh(parsed.modelRefresh),
+      defaultModel: text(parsed.defaultModel),
       quotaRefresh: readRefresh(parsed.quotaRefresh),
       memoryDigest: parsed.memoryDigest !== false,
       skillUploads: readSkillUploads(parsed.skillUploads),
     }
   } catch {
-    return { baseUrl: '', key: '', disconnected: false, webPort: 3430, showQuota: true, quotaMode: 'remaining', providerName: '', quotaRefresh: readRefresh(null), memoryDigest: true, skillUploads: {} }
+    return { baseUrl: '', key: '', disconnected: false, webPort: 3430, showQuota: true, quotaMode: 'remaining', providerName: '', modelRefresh: readModelRefresh(null), defaultModel: '', quotaRefresh: readRefresh(null), memoryDigest: true, skillUploads: {} }
   }
 }
 
@@ -160,6 +167,8 @@ function config() {
     showQuota: saved.showQuota,
     quotaMode: saved.quotaMode,
     providerName: saved.providerName,
+    modelRefresh: saved.modelRefresh,
+    defaultModel: saved.defaultModel,
     quotaRefresh: saved.quotaRefresh,
     memoryDigest: saved.memoryDigest,
   }
@@ -1546,8 +1555,27 @@ async function removeModels(ctx, rawName, ids, drop) {
   return { provider: name, removed, dropped }
 }
 
+async function syncInjectedModels(ctx, name) {
+  if (!name || name === FIXED_PROVIDER) return { skipped: true }
+  const models = await advertisedModels()
+  /* A transient empty catalogue must never erase a working provider. */
+  if (!models.size) return { skipped: true, reason: 'empty-catalog' }
+  const current = providerSummary(ctx, name).ids || []
+  const result = await injectModels(ctx, [...models.keys()], name, true)
+  const state = readState()
+  const defaultRow = providerRow(ctx).editor.configuration().find((item) =>
+    item.entry?.patchId === 'agent-default-model' || item.entry?.id === 'agent-default-model' || item.entry?.id === 'include:agent-default-model',
+  )
+  const currentModel = defaultRow?.override?.model || defaultRow?.inherited?.model || defaultRow?.override?.value || defaultRow?.inherited?.value || ''
+  const currentId = typeof currentModel === 'string' ? currentModel.split('/').pop() : ''
+  if (state.defaultModel && models.has(state.defaultModel) && currentId && currentId !== state.defaultModel && !models.has(currentId) && defaultRow) {
+    await providerRow(ctx).editor.edit(defaultRow.entry, (current, inherited) => ({ ...(inherited || {}), ...(current || {}), model: `${name}/${state.defaultModel}` }))
+  }
+  return { ...result, previous: current }
+}
 
-function routes(ctx) {
+
+function routes(ctx, modelRefreshChanged = () => {}) {
   return [
     jsonRoute(`${BASE}/state`, async () => {
       const cfg = config()
@@ -1565,6 +1593,8 @@ function routes(ctx) {
         showQuota: cfg.showQuota,
         quotaMode: cfg.quotaMode,
         providerName: cfg.providerName,
+        modelRefresh: cfg.modelRefresh,
+        defaultModel: cfg.defaultModel,
         quotaRefresh: cfg.quotaRefresh,
         memoryDigest: cfg.memoryDigest,
         skillsDir: SKILLS_DIR,
@@ -1641,15 +1671,19 @@ function routes(ctx) {
         next.quotaRefresh = readRefresh({ ...previous.quotaRefresh, ...body.quotaRefresh })
       }
       if (typeof body.memoryDigest === 'boolean') next.memoryDigest = body.memoryDigest
+      if (body.modelRefresh && typeof body.modelRefresh === 'object') next.modelRefresh = readModelRefresh({ ...previous.modelRefresh, ...body.modelRefresh })
+      if (typeof body.defaultModel === 'string') next.defaultModel = text(body.defaultModel).slice(0, 200)
       writeState(next)
       if (body.quotaRefresh && typeof body.quotaRefresh === 'object') quotaChanged()
+      if (next.providerName !== previous.providerName) modelRefreshChanged()
       if (typeof body.memoryDigest === 'boolean') {
         digestEpoch += 1
         /* Persist first: refresh reads the new switch, not the previous value. */
         if (body.memoryDigest) refreshMemoryDigest(true).catch(() => {})
         else digestCache.text = ''
       }
-      return { ok: true, showQuota: next.showQuota, quotaMode: next.quotaMode, providerName: next.providerName ?? '', quotaRefresh: next.quotaRefresh, memoryDigest: next.memoryDigest !== false }
+      if (body.modelRefresh && typeof body.modelRefresh === 'object') modelRefreshChanged()
+      return { ok: true, showQuota: next.showQuota, quotaMode: next.quotaMode, providerName: next.providerName ?? '', modelRefresh: next.modelRefresh, defaultModel: next.defaultModel, quotaRefresh: next.quotaRefresh, memoryDigest: next.memoryDigest !== false }
     }),
 
     /* magpie 的记忆服务：四个工具原样转发，前端只负责排版。 */
@@ -1728,6 +1762,8 @@ function routes(ctx) {
         groups: groupRoutes(models),
         target: providerSummary(ctx, name),
         gateway: { baseURL: `${cfg.baseUrl}/v1` },
+        modelRefresh: cfg.modelRefresh,
+        defaultModel: cfg.defaultModel,
         fetchedAt: modelsCache.at,
         cached: !fetched,
         error: modelsCache.error,
@@ -2169,6 +2205,8 @@ export async function apply(ctx) {
   /** Interval refresh or one fixed time a day; re-armed whenever the setting changes. */
   let quotaTimer = null
   let quotaRefreshPending = false
+  let modelTimer = null
+  let modelRefreshPending = false
   const stopQuotaTimer = () => {
     if (quotaTimer === null) return
     clearTimeout(quotaTimer)
@@ -2202,14 +2240,36 @@ export async function apply(ctx) {
     }
   }
 
+  const armModelTimer = () => {
+    if (modelTimer !== null) clearInterval(modelTimer)
+    modelTimer = null
+    const cfg = config()
+    if (!cfg.modelRefresh.enabled || !cfg.baseUrl || !cfg.key || !cfg.providerName) return
+    modelTimer = setInterval(async () => {
+      if (modelRefreshPending) return
+      modelRefreshPending = true
+      try {
+        await syncInjectedModels(ctx, cfg.providerName)
+      } catch {
+        /* Keep the last injected model list when the gateway is temporarily unavailable. */
+      } finally {
+        modelRefreshPending = false
+      }
+    }, cfg.modelRefresh.minutes * 60_000)
+    if (typeof modelTimer?.unref === 'function') modelTimer.unref()
+  }
+  const modelRefreshChanged = () => armModelTimer()
+
   ctx.effect(() => {
     listeners.add(onChange)
+    listeners.add(armModelTimer)
     quotaListeners.add(armQuotaTimer)
     onChange()
     armQuotaTimer()
+    armModelTimer()
     unregisterSkills()
     unregisterSkills = registerRemoteSkillProvider(ctx, (invalidate) => { invalidateSkills = invalidate })
-    const disposers = routes(ctx).map((route) => ctx.webServer.register(route))
+    const disposers = routes(ctx, modelRefreshChanged).map((route) => ctx.webServer.register(route))
     const commandDisposers = registerCommands(ctx)
     /* 记忆摘要作为一条动态 context：内容空时宿主自己丢掉，不留空标题。 */
     ctx.systemPrompt.context({ name: 'magpie:memory', order: 350, text: memoryPromptText })
@@ -2220,9 +2280,11 @@ export async function apply(ctx) {
     if (typeof digestTimer?.unref === 'function') digestTimer.unref()
     return () => {
       listeners.delete(onChange)
+      listeners.delete(armModelTimer)
       quotaListeners.delete(armQuotaTimer)
       stopQuotaTimer()
       clearInterval(digestTimer)
+      if (modelTimer !== null) clearInterval(modelTimer)
       unregisterSkills()
       unregister()
       for (const dispose of disposers.reverse()) dispose()
@@ -2232,4 +2294,4 @@ export async function apply(ctx) {
 }
 
 /** Test hook for test/self-check.mjs: the ustar reader, the folder grouping, the quota sum. */
-export const internals = { tarFiles, readLibrary, aggregateQuota, parseAmount, safeArchivePath, installSkill, uninstallPulledSkill, remoteSkillRows, remoteSkillBody, webSession, pushSkillToLibrary, removeUploadedLibrarySkill, skillContentHash, isSkillUploadedByMe, readSkillUploads, walkFiles, readWebPort, pageUrlFor }
+export const internals = { tarFiles, readLibrary, aggregateQuota, parseAmount, safeArchivePath, installSkill, uninstallPulledSkill, remoteSkillRows, remoteSkillBody, webSession, pushSkillToLibrary, removeUploadedLibrarySkill, skillContentHash, isSkillUploadedByMe, readSkillUploads, walkFiles, readWebPort, readModelRefresh, syncInjectedModels, pageUrlFor }

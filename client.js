@@ -54,6 +54,7 @@ window.__ModuleLoader__.load({
 .mgc-input{height:36px;padding:0 12px}
 .mgc-textarea{min-height:120px;padding:8px 12px;resize:vertical;font-family:var(--dsw-font-mono,ui-monospace,Menlo,Consolas,monospace);font-size:12px;line-height:18px}
 .mgc-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.mgc-check{display:flex;align-items:center;gap:7px;white-space:nowrap}
 .mgc-split{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .mgc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .mgc-stat{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,10px)}
@@ -666,6 +667,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [filter, setFilter] = useState('')
       const [pending, setPending] = useState('')
+      const [modelRefresh, setModelRefresh] = useState({ enabled: false, minutes: 30 })
+      const [defaultModel, setDefaultModel] = useState('')
 
       const name = (providerName || '').trim()
 
@@ -674,6 +677,8 @@ window.__ModuleLoader__.load({
         try {
           const payload = await api('/models', { provider: wanted || '', ...(fresh ? { refresh: true } : {}) })
           setData(payload)
+          setModelRefresh(payload.modelRefresh || { enabled: false, minutes: 30 })
+          setDefaultModel(payload.defaultModel || '')
           setError('')
         } catch (err) {
           setError(err.message)
@@ -681,6 +686,18 @@ window.__ModuleLoader__.load({
           setBusy(false)
         }
       }, [])
+
+      const saveModelOptions = async (patch) => {
+        const next = { modelRefresh, defaultModel, ...patch }
+        setModelRefresh(next.modelRefresh)
+        setDefaultModel(next.defaultModel)
+        try {
+          await api('/ui', { modelRefresh: next.modelRefresh, defaultModel: next.defaultModel })
+          onNotice('模型自动更新设置已保存。', 'ok')
+        } catch (err) {
+          onNotice('设置保存失败：' + err.message, 'err')
+        }
+      }
 
       /* 打开这个标签页就把目录读出来：首次真去网关取，之后命中宿主的 5 分钟缓存。 */
       useEffect(() => {
@@ -799,6 +816,12 @@ window.__ModuleLoader__.load({
           ),
           h(Note, { text: '供应商名称在「连接 → 远端网关」里改；这里只负责读目录和注入。' }),
           h(Note, { text: '点「获取模型」只读网关的模型目录，不写任何配置；点「注入」才写进上面那个供应商。' }),
+          h('div', { className: 'mgc-row' },
+            h('label', { className: 'mgc-check' }, h('input', { type: 'checkbox', checked: modelRefresh.enabled, onChange: (event) => saveModelOptions({ modelRefresh: { ...modelRefresh, enabled: event.target.checked } }) }), '自动移除并注入最新模型'),
+            h(Field, { label: '刷新间隔（分钟）', hint: '1–1440' }, h('input', { className: 'mgc-input', type: 'number', min: 1, max: 1440, value: modelRefresh.minutes, onChange: (event) => setModelRefresh({ ...modelRefresh, minutes: Number(event.target.value) || 1 }), onBlur: () => saveModelOptions({ modelRefresh }) })),
+            h(Field, { label: '默认回退模型' }, h('select', { className: 'mgc-input', value: defaultModel, onChange: (event) => saveModelOptions({ defaultModel: event.target.value }) }, h('option', { value: '' }, '请选择默认模型'), (data?.models || []).map((model) => h('option', { key: model.id, value: model.id }, model.id)))),
+          ),
+          h(Note, { text: '自动更新仅在目录读取成功且非空时执行；旧模型会移除，再注入当前目录。当前聊天模型已不在目录时，会回退到指定默认模型。' }),
           targetNote,
           error ? h(Note, { text: error, tone: 'err' }) : null,
           data?.error ? h(Note, { text: '网关这次没读成：' + data.error + '（下面是上次读到的目录）', tone: 'warn' }) : null,
