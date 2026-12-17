@@ -81,11 +81,16 @@ assert.equal(section.registration.id, 'dsh-magpie-connector')
 assert.equal(section.registration.label(), 'Magpie连接器')
 assert.equal(strip.registration.id, 'magpie-quota-strip')
 assert.equal(styleTags.length, 1, 'the stylesheet was not injected once')
+assert.ok(styleTags[0].textContent.includes('data:image/svg+xml;base64,'), 'the monochrome vector logo is not embedded in the stylesheet')
+const logo = readFileSync(new URL('../icon.svg', import.meta.url), 'utf8')
+assert.ok(logo.includes('<title>鲸背上的喜鹊 · DeepSeek Harness × Magpie</title>'), 'rendered section is missing the supplied combined logo')
+assert.ok(styleTags[0].textContent.includes(Buffer.from(logo).toString('base64')), 'embedded logo does not match the supplied SVG')
 
 const html = renderToStaticMarkup(React.createElement(section.Component, {}))
 for (const expected of ['Magpie连接器', '远端网关', '保存并连接', '额度', '模型', 'Artifact', '技能', 'MCP']) {
   assert.ok(html.includes(expected), `rendered section is missing ${expected}`)
 }
+assert.ok(html.includes('aria-label="magpie 与 DeepSeek Harness"'), 'rendered section is missing the combined logo')
 assert.ok(!html.includes('上传本机技能到远端'), 'the standalone skill-upload card must be removed')
 
 // The wrap layer keeps the New-session button reachable, and without a connection it
@@ -153,7 +158,7 @@ for (const expected of ['记住一条', '提示词里的记忆摘要', '搜记�
 }
 
 const modelsHtml = renderTab('models')
-for (const expected of ['注入到聊天', '供应商名称', '刷新目录', '还没读到模型目录']) {
+for (const expected of ['自动注入', '供应商：', '刷新目录', '还没读到模型目录']) {
   assert.ok(modelsHtml.includes(expected), `rendered models tab is missing ${expected}`)
 }
 /* 批量操作按钮只在读到目录后出现，按 QuotaView 的办法把 data 种子进 ModelsView。 */
@@ -193,6 +198,8 @@ for (const expected of ['注入到聊天', '供应商名称', '刷新目录', '�
   for (const expected of ['一键移除', '一键更新']) {
     assert.ok(seededModels.includes(expected), `rendered models tab is missing ${expected}`)
   }
+  assert.ok(seededModels.indexOf('路由 → 模型') < seededModels.indexOf('自动注入') && seededModels.indexOf('自动注入') < seededModels.indexOf('模型目录'), 'automatic injection settings must sit between routes and the catalogue')
+  assert.ok(seededModels.includes('GPT X（gpt-x）'), 'fallback model option must show its display name and id')
 }
 assert.ok(!modelsHtml.includes('喜鹊」供应商'), 'the models tab still names the fixed provider as the target')
 assert.ok(renderTab('quota').includes('供应商额度'), 'the quota tab lost its card')

@@ -23,7 +23,7 @@ window.__ModuleLoader__.load({
 .mgc *{box-sizing:border-box}
 .mgc-wrap{display:flex;flex-direction:column;gap:12px;padding:4px 0 28px}
 .mgc-head{display:flex;align-items:center;gap:10px}
-.mgc-logo{width:28px;height:28px;border-radius:8px;flex:none;background:linear-gradient(135deg,#3b82f6,#1d4ed8);display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;font-weight:600}
+.mgc-logo{width:28px;height:28px;border-radius:8px;flex:none;display:block;box-shadow:0 1px 3px rgba(0,0,0,.16);background:#f7f8fa center/contain no-repeat;background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MTAiIGhlaWdodD0iNjAwIiB2aWV3Qm94PSItMSAtOCAyNS41IDMwIiBmaWxsPSIjMTAxMDEwIj4KPHRpdGxlPumyuOiDjOS4iueahOWWnOm5iiDCtyBEZWVwU2VlayBIYXJuZXNzIMOXIE1hZ3BpZTwvdGl0bGU+CjxnIGlkPSJtYWdwaWUiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE0LjYgLTguNCkgc2NhbGUoLS4zMCAuMzApIj48cGF0aCBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik0xLjUgNS41IFE1LjkgNi43IDkuMSAxNC40IFExMS43IDIwIDE2IDIwLjkgQzIyIDE3LjMgMjMgMTYuMiAyNS4zIDExLjggQzI4IDYuMSAzMy45IDUgMzggOS40IFE0MS42IDEwIDQzLjQgMTEuNSBDMzcuNCAxMi4xIDM1LjUgMTMuNiAzNy44IDE4LjEgQzQyLjUgMjguNCAzMy45IDM5LjUgMjQuMiAzOC42IEMxNi44IDM4LjIgMTUuNCAzMS43IDkgMzEuNiBRMTAgMzAuOCAxMiAzMC4xIEw3LjcgMzEgUTkuNSAyNyAxMy43IDIzLjEgTDEwLjUgMjUuNSBDNy4zIDE5LjIgLjQgMTkuNiAuNSAxNC4yIEw4LjkgMjAgUS4xIDEyLjYgLjYgOS43IEw5IDE4LjEgUS0uMiA3LjggMS41IDUuNSBaCk0xNSAyNSBDMTguMSAyMCAyMy41IDE2LjUgMjcuNSAxNi44IEMzMS40IDE3LjIgMjkuNCAyMC41IDI1IDIyLjEgUTIxIDIzLjUgMTUgMjUgWgpNMzAuMSAyMCBDMjcuOCAyNi44IDIyLjIgMjguOSAxNy40IDMxLjEgQzEzLjYgMzMgMjAuMyAzNy42IDI1LjMgMzcuNiBDMzEuNCAzNy42IDM2LjkgMzIuNiAzNy44IDI1LjkgUTMyLjkgMjUuMiAzMC4xIDIwIFoKTTMzLjIgMTAgYS43MiAuNzIgMCAxIDAgMS40NCAwIGEuNzIgLjcyIDAgMSAwIC0xLjQ0IDBaIi8+PC9nPgo8cGF0aCBkPSJNNi4xMiAyLjk0IDUuNyA0Ljg1IE04LjE3IDIuNzkgNy44NCA0LjgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzEwMTAxMCIgc3Ryb2tlLXdpZHRoPSIuNDMiLz4KPGcgaWQ9Imhhcm5lc3MiPjxwYXRoIGQ9Ik0yMy4wNTg0IDQuOTUyMTVDMjIuODEyOSA0LjgzMjE1IDIyLjcwNzQgNS4wNjExNiAyMi41NjM5IDUuMTc3MTZDMjIuNTE0OSA1LjIxNDY2IDIyLjQ3MzQgNS4yNjM2NiAyMi40MzE5IDUuMzA4NjZDMjIuMDczNCA1LjY5MTY3IDIxLjY1NDMgNS45NDMxOCAyMS4xMDczIDUuOTEzMThDMjAuMzA3MyA1Ljg2ODE4IDE5LjYyNDMgNi4xMTk2OSAxOS4wMjAzIDYuNzMxNzFDMTguODkxOCA1Ljk3NzE4IDE4LjQ2NTIgNS41MjY2NyAxNy44MTYyIDUuMjM3NjZDMTcuNDc2NyA1LjA4NzY2IDE3LjEzMzIgNC45MzcxNSAxNi44OTUyIDQuNjEwNjRDMTYuNzI5MiA0LjM3ODE0IDE2LjY4MzcgNC4xMTkxMyAxNi42MDA3IDMuODYzNjJDMTYuNTQ3NyAzLjcwOTYyIDE2LjQ5NTIgMy41NTIxMSAxNi4zMTc3IDMuNTI1NjFDMTYuMTI1MiAzLjQ5NTYxIDE2LjA0OTcgMy42NTcxMSAxNS45NzQyIDMuNzkyMTJDMTUuNjcyMiA0LjM0NDEzIDE1LjU1NTIgNC45NTIxNSAxNS41NjY3IDUuNTY4MTdDMTUuNTkzMiA2Ljk1MzcxIDE2LjE3ODIgOC4wNTcyNSAxNy4zNDA3IDguODQyMjdDMTcuNDcyNyA4LjkzMjI3IDE3LjUwNjcgOS4wMjIyNyAxNy40NjUyIDkuMTUzNzhDMTcuMzg1NyA5LjQyNDI5IDE3LjI5MTcgOS42ODY3OSAxNy4yMDg3IDkuOTU3M0MxNy4xNTU3IDEwLjEyOTggMTcuMDc2NyAxMC4xNjc4IDE2Ljg5MTcgMTAuMDkyM0MxNi4yNTM3IDkuODI1OCAxNS43MDI3IDkuNDMxMjkgMTUuMjE1NiA4Ljk1NDc3QzE0LjM4OTEgOC4xNTUyNSAxMy42NDE2IDcuMjcyNzIgMTIuNzA5NiA2LjU4MTdDMTIuNDkwNiA2LjQyMDIgMTIuMjcxNiA2LjI3MDE5IDEyLjA0NSA2LjEyNzE5QzExLjA5NCA1LjIwMzY2IDEyLjE2OTYgNC40NDUxNCAxMi40MTg2IDQuMzU1MTNDMTIuNjc5MSA0LjI2MTEzIDEyLjUwOTEgMy45MzgxMiAxMS42Njc1IDMuOTQyMTJDMTAuODI2IDMuOTQ1NjIgMTAuMDU2IDQuMjI3NjMgOS4wNzQ0NiA0LjYwMzE0QzguOTMwOTYgNC42NTk2NCA4Ljc3OTk1IDQuNzAwNjUgOC42MjU0NSA0LjczNDY1QzcuNzM0OTIgNC41NjU2NCA2LjgwOTg5IDQuNTI4MTQgNS44NDM4NiA0LjYzNzE0QzQuMDI0ODEgNC44Mzk2NSAyLjU3MTc3IDUuNjk5NjcgMS41MDM3MyA3LjE2NzcyQzAuMjIwNjk0IDguOTMyMjcgLTAuMDgxMzE0OCAxMC45MzczIDAuMjg4MTk2IDEzLjAyODRDMC42NzY3MDggMTUuMjMyNSAxLjgwMTc0IDE3LjA1NyAzLjUzMDI5IDE4LjQ4MzZDNS4zMjI4NSAxOS45NjI2IDcuMzg3NDEgMjAuNjg3NiA5Ljc0Mjk4IDIwLjU0ODZDMTEuMTczNSAyMC40NjYxIDEyLjc2NjEgMjAuMjc0NiAxNC41NjI2IDE4Ljc1NDFDMTUuMDE1NiAxOC45Nzk2IDE1LjQ5MTIgMTkuMDY5NiAxNi4yNzk3IDE5LjEzNzFDMTYuODg3MiAxOS4xOTM2IDE3LjQ3MjIgMTkuMTA3MSAxNy45MjUyIDE5LjAxMzFDMTguNjM0NyAxOC44NjMxIDE4LjU4NTcgMTguMjA2MSAxOC4zMjkyIDE4LjA4NTVDMTYuMjQ5NyAxNy4xMTcgMTYuNzA2MiAxNy41MTEgMTYuMjkxMiAxNy4xOTJDMTcuMzQ3NyAxNS45NDIgMTguOTYxOCAxMy43MTk5IDE5LjQ1OTggMTAuNjk0M0MxOS41MDg4IDEwLjM2MDMgMTkuNTcxMyA5Ljg4OTggMTkuNTYzOCA5LjYxOTI5QzE5LjU1OTggOS40NTQyOSAxOS41OTc4IDkuMzkwMjkgMTkuNzg2MyA5LjM3MTI5QzIwLjMwNzMgOS4zMTEyOCAyMC44MTI4IDkuMTY4NzggMjEuMjc3MyA4LjkxMzI3QzIyLjYyNDkgOC4xNzcyNSAyMy4xNjg0IDYuOTY4MjEgMjMuMjk2NCA1LjUxOTE3QzIzLjMxNTQgNS4yOTc2NiAyMy4yOTI0IDUuMDY4NjYgMjMuMDU4NCA0Ljk1MjE1Wk0xMS4zMTY1IDE3Ljk5NTVDOS4zMDA5NyAxNi40MTEgOC4zMjM0NCAxNS44ODk1IDcuOTE5OTIgMTUuOTEyQzcuNTQyNDEgMTUuOTM0NSA3LjYxMDQyIDE2LjM2NjUgNy42OTM0MiAxNi42NDhDNy43ODA0MiAxNi45MjYgNy44OTM0MiAxNy4xMTc1IDguMDUxOTMgMTcuMzYxNUM4LjE2MTQzIDE3LjUyMyA4LjIzNjk0IDE3Ljc2MyA3Ljk0MjQzIDE3Ljk0MzVDNy4yOTM0MSAxOC4zNDUxIDYuMTY0ODcgMTcuODA4NSA2LjExMTg3IDE3Ljc4MkM0Ljc5ODMzIDE3LjAwODUgMy43MDAzIDE1Ljk4NzUgMi45MjYyOCAxNC41OTA5QzIuMTc4NzUgMTMuMjQ2OSAxLjc0NDc0IDExLjgwNDkgMS42NzMyNCAxMC4yNjU4QzEuNjU0MjQgOS44OTQzIDEuNzYzNzQgOS43NjI4IDIuMTMzNzUgOS42OTUyOUMyLjYyMDc3IDkuNjA1MjkgMy4xMjI3OCA5LjU4NjI5IDMuNjA5MyA5LjY1Nzc5QzUuNjY2MzYgOS45NTgzIDcuNDE3NDEgMTAuODc3OCA4Ljg4NTQ1IDEyLjMzNDlDOS43MjM0OCAxMy4xNjQ0IDEwLjM1NzUgMTQuMTU1OSAxMS4wMTA1IDE1LjEyNDVDMTEuNzA1IDE2LjE1MyAxMi40NTIxIDE3LjEzMyAxMy40MDM2IDE3LjkzNjVDMTMuNzM5NiAxOC4yMTgxIDE0LjAwNzYgMTguNDMyMSAxNC4yNjQxIDE4LjU5MDFDMTMuNDkwNiAxOC42NzY2IDEyLjE5OTYgMTguNjk1MSAxMS4zMTY1IDE3Ljk5NjVWMTcuOTk1NVpNMTIuMjgyNiAxMS43ODE5QzEyLjI4MjYgMTEuNjE2OSAxMi40MTQ2IDExLjQ4NTMgMTIuNTgwNiAxMS40ODUzQzEyLjYxODEgMTEuNDg1MyAxMi42NTIxIDExLjQ5MjggMTIuNjgyNiAxMS41MDM4QzEyLjcyNDEgMTEuNTE4OCAxMi43NjIxIDExLjU0MTQgMTIuNzkyMSAxMS41NzU0QzEyLjg0NTEgMTEuNjI3OSAxMi44NzUxIDExLjcwMjkgMTIuODc1MSAxMS43ODE5QzEyLjg3NTEgMTEuOTQ2OSAxMi43NDMxIDEyLjA3ODQgMTIuNTc3MSAxMi4wNzg0QzEyLjQxMTEgMTIuMDc4NCAxMi4yODI2IDExLjk0NjkgMTIuMjgyNiAxMS43ODE5Wk0xNS4yODMxIDEzLjMyMDlDMTUuMDkwNiAxMy4zOTk5IDE0Ljg5ODEgMTMuNDY3NCAxNC43MTMxIDEzLjQ3NDlDMTQuNDI2MSAxMy40ODk5IDE0LjExMzEgMTMuMzczNCAxMy45NDMxIDEzLjIzMDlDMTMuNjc5MSAxMy4wMDk0IDEzLjQ5MDEgMTIuODg1NCAxMy40MTExIDEyLjQ5ODlDMTMuMzc3MSAxMi4zMzM5IDEzLjM5NjEgMTIuMDc4NCAxMy40MjYxIDExLjkzMTlDMTMuNDk0MSAxMS42MTY0IDEzLjQxODYgMTEuNDEzOCAxMy4xOTYxIDExLjIyOThDMTMuMDE1MSAxMS4wNzk4IDEyLjc4NDYgMTEuMDM4MyAxMi41MzE2IDExLjAzODNDMTIuNDM3MSAxMS4wMzgzIDEyLjM1MDYgMTAuOTk2OCAxMi4yODYxIDEwLjk2MzNDMTIuMTgwNiAxMC45MTA4IDEyLjA5MzYgMTAuNzc5MyAxMi4xNzY2IDEwLjYxNzhDMTIuMjAzMSAxMC41NjUzIDEyLjMzMTYgMTAuNDM3OCAxMi4zNjE2IDEwLjQxNTNDMTIuNzA1MSAxMC4yMTk4IDEzLjEwMTEgMTAuMjgzOCAxMy40Njc2IDEwLjQzMDNDMTMuODA3MSAxMC41NjkzIDE0LjA2NDEgMTAuODI0MyAxNC40MzM2IDExLjE4NDhDMTQuODExMSAxMS42MjA0IDE0Ljg3OTEgMTEuNzQwNCAxNS4wOTQxIDEyLjA2NzRDMTUuMjY0MSAxMi4zMjI5IDE1LjQxODYgMTIuNTg1NCAxNS41MjQ3IDEyLjg4NTlDMTUuNTg4NyAxMy4wNzM0IDE1LjUwNTcgMTMuMjI2OSAxNS4yODMxIDEzLjMyMDlaIi8+PC9nPgo8L3N2Zz4=)}
 .mgc-title{font-size:16px;line-height:24px;font-weight:600}
 .mgc-sub{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary))}
 .mgc-tabs{display:flex;flex-wrap:wrap;gap:4px}
@@ -54,8 +54,11 @@ window.__ModuleLoader__.load({
 .mgc-input{height:36px;padding:0 12px}
 .mgc-textarea{min-height:120px;padding:8px 12px;resize:vertical;font-family:var(--dsw-font-mono,ui-monospace,Menlo,Consolas,monospace);font-size:12px;line-height:18px}
 .mgc-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.mgc-check{display:flex;align-items:center;gap:7px;white-space:nowrap}
 .mgc-split{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.mgc-auto-field{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap}
+.mgc-auto-controls{display:grid;grid-template-columns:auto 150px minmax(180px,1fr);align-items:center;gap:12px}
+.mgc-auto-field .mgc-input{min-width:0}
+.mgc-auto-head-actions{display:flex;align-items:center;gap:8px;white-space:nowrap}
 .mgc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .mgc-stat{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,10px)}
 .mgc-stat-k{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
@@ -791,57 +794,13 @@ window.__ModuleLoader__.load({
       const injectedAll = data?.target?.ids || (data?.models || []).filter((model) => model.injected).map((model) => model.id)
       const catalogAll = (data?.models || []).map((model) => model.id)
 
-      const targetNote = !data
-        ? null
-        : !name
-          ? h(Note, { text: '还没填供应商名称：去「连接 → 远端网关」里填一个，再回来注入。', tone: 'warn' })
-          : data.target?.exists
-            ? h(Note, { text: '供应商「' + name + '」已存在（' + data.target.models + ' 个模型），注入是往它的模型列表后面追加。' })
-            : h(Note, { text: '供应商「' + name + '」还不存在，注入时会新建：接口 openai-completions，地址 ' + (data.gateway?.baseURL || '') + '，密钥用 MAGPIE_API_KEY。' })
-
       return h(
         'div',
         { className: 'mgc-wrap' },
-        h(
-          Card,
-          {
-            title: '注入到聊天',
-            actions: h(Btn, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => query(name, true) }, busy ? '读取中…' : '刷新目录'),
-          },
-          h(
-            'div',
-            { className: 'mgc-split' },
-            h('span', { className: 'mgc-label' }, '供应商名称'),
-            h(Badge, { text: name || '未设置', tone: name ? undefined : 'warn' }),
-          ),
-          h(Note, { text: '供应商名称在「连接 → 远端网关」里改；这里只负责读目录和注入。' }),
-          h(Note, { text: '点「获取模型」只读网关的模型目录，不写任何配置；点「注入」才写进上面那个供应商。' }),
-          h('div', { className: 'mgc-row' },
-            h('label', { className: 'mgc-check' }, h('input', { type: 'checkbox', checked: modelRefresh.enabled, onChange: (event) => saveModelOptions({ modelRefresh: { ...modelRefresh, enabled: event.target.checked } }) }), '自动移除并注入最新模型'),
-            h(Field, { label: '刷新间隔（分钟）', hint: '1–1440' }, h('input', { className: 'mgc-input', type: 'number', min: 1, max: 1440, value: modelRefresh.minutes, onChange: (event) => setModelRefresh({ ...modelRefresh, minutes: Number(event.target.value) || 1 }), onBlur: () => saveModelOptions({ modelRefresh }) })),
-            h(Field, { label: '默认回退模型' }, h('select', { className: 'mgc-input', value: defaultModel, onChange: (event) => saveModelOptions({ defaultModel: event.target.value }) }, h('option', { value: '' }, '请选择默认模型'), (data?.models || []).map((model) => h('option', { key: model.id, value: model.id }, model.id)))),
-          ),
-          h(Note, { text: '自动更新仅在目录读取成功且非空时执行；旧模型会移除，再注入当前目录。当前聊天模型已不在目录时，会回退到指定默认模型。' }),
-          targetNote,
-          error ? h(Note, { text: error, tone: 'err' }) : null,
-          data?.error ? h(Note, { text: '网关这次没读成：' + data.error + '（下面是上次读到的目录）', tone: 'warn' }) : null,
-          !data && busy ? h(Empty, { text: '正在读模型目录…' }) : null,
-          !data && !busy ? h(Empty, { text: '还没读到模型目录，点「刷新目录」重试。' }) : null,
-          data && !busy
-            ? h(Note, {
-                text:
-                  '目录 ' + (data.models || []).length + ' 个模型 · 读于 ' +
-                  (data.fetchedAt ? new Date(data.fetchedAt).toLocaleString('zh-CN') : '—') +
-                  (data.cached ? '（缓存，5 分钟内不再问网关）' : '（刚取）'),
-              })
-            : null,
-          data && !busy && (data.models || []).length === 0 ? h(Empty, { text: '网关没公布任何模型。' }) : null,
-        ),
         data
           ? h(
               Card,
               { title: '路由 → 模型' },
-              h(Note, { text: '网关没有公布组成员接口，这里按 id 前缀归类。' }),
               (data.groups || []).length
                 ? h(
                     'div',
@@ -857,6 +816,27 @@ window.__ModuleLoader__.load({
                 : h(Empty, { text: '没有读到路由。' }),
             )
           : null,
+        h(
+          Card,
+          {
+            title: '自动注入',
+            actions: h('div', { className: 'mgc-auto-head-actions' },
+              h(Badge, { text: '供应商：' + (name || '未设置'), tone: name ? undefined : 'warn' }),
+              h(Btn, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => query(name, true) }, busy ? '读取中…' : '刷新目录'),
+            ),
+          },
+          h('div', { className: 'mgc-auto-controls' },
+            h(Switch, { checked: modelRefresh.enabled, label: '自动更新模型', onChange: (enabled) => saveModelOptions({ modelRefresh: { ...modelRefresh, enabled } }) }),
+            h('label', { className: 'mgc-auto-field' }, h('span', { className: 'mgc-label' }, '间隔（分）'), h('input', { className: 'mgc-input', type: 'number', min: 1, max: 1440, value: modelRefresh.minutes, onChange: (event) => setModelRefresh({ ...modelRefresh, minutes: Number(event.target.value) || 1 }), onBlur: () => saveModelOptions({ modelRefresh }) })),
+            h('label', { className: 'mgc-auto-field' }, h('span', { className: 'mgc-label' }, '回退'), h('select', { className: 'mgc-input', value: defaultModel, onChange: (event) => saveModelOptions({ defaultModel: event.target.value }) }, h('option', { value: '' }, '请选择模型'), (data?.models || []).map((model) => h('option', { key: model.id, value: model.id }, model.displayName && model.displayName !== model.id ? model.displayName + '（' + model.id + '）' : model.id)))),
+          ),
+          error ? h(Note, { text: error, tone: 'err' }) : null,
+          data?.error ? h(Note, { text: '网关读取失败：' + data.error, tone: 'warn' }) : null,
+          !data && busy ? h(Empty, { text: '正在读模型目录…' }) : null,
+          !data && !busy ? h(Empty, { text: '还没读到模型目录。' }) : null,
+          data && !busy ? h(Note, { text: '目录 ' + (data.models || []).length + ' 个 · ' + (data.fetchedAt ? new Date(data.fetchedAt).toLocaleString('zh-CN') : '—') }) : null,
+          data && !busy && (data.models || []).length === 0 ? h(Empty, { text: '网关没公布任何模型。' }) : null,
+        ),
         data
           ? h(
               Card,
@@ -909,7 +889,6 @@ window.__ModuleLoader__.load({
                     ),
                   )
                 : h(Empty, { text: '没有匹配的模型。' }),
-              h(Note, { text: '注入只写上面这个供应商的模型列表，不动 magpie 那条固定配置。' }),
             )
           : null,
       )
@@ -1623,7 +1602,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'mgc-head' },
-            h('div', { className: 'mgc-logo' }, 'M'),
+            h('div', { className: 'mgc-logo', role: 'img', 'aria-label': 'magpie 与 DeepSeek Harness' }),
             h('div', null, h('div', { className: 'mgc-title' }, 'Magpie连接器'), h('div', { className: 'mgc-sub' }, '远端 Docker 网关 · 额度 / 模型 / Artifact / 技能 / 记忆 / MCP')),
           ),
           h('div', { className: 'mgc-tabs', role: 'tablist' }, TABS.map((item) => h('button', { key: item.id, type: 'button', role: 'tab', className: 'mgc-tab', 'aria-selected': tab === item.id ? 'true' : 'false', onClick: () => setTab(item.id) }, item.label))),
